@@ -7,7 +7,7 @@ import { useState } from 'react';
 import {
   IconTrash,
   IconCopy,
-  IconArrowRight,
+  IconSend,
   IconCode,
   IconDeviceFloppy,
   IconSquare,
@@ -161,33 +161,45 @@ export function Editor({
     : '';
   return (
     <Layers.Provider value={[...layers, value.vars]}>
-      <div className="address bar">
-        <select
-          aria-label="Method"
-          style={{ color: theme.request.methods[value.method.toLowerCase()] }}
-          value={value.method}
-          onChange={(e) => patch({ method: e.target.value as Data['method'] })}
+      <div className="requestBar bar">
+        <div className="address bar">
+          <select
+            aria-label="Method"
+            style={{ color: theme.request.methods[value.method.toLowerCase()] }}
+            value={value.method}
+            onChange={(e) => patch({ method: e.target.value as Data['method'] })}
+          >
+            {methods.map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </select>
+          <Field
+            placeholder="Enter URL or {{baseUrl}}/path"
+            value={value.url}
+            onValue={(url) => patch({ url })}
+            onEnter={() => {
+              if (!busy) send();
+            }}
+          />
+          <button title="生成代码" aria-label="Generate Code" onClick={() => setShowCode(true)}>
+            <IconCode />
+          </button>
+          <button title="保存 Ctrl+S" className={dirty ? 'accent' : ''} onClick={save}>
+            <IconDeviceFloppy />
+          </button>
+        </div>
+        <button
+          type="button"
+          className={busy ? 'sendRequest cancelRequest' : 'sendRequest'}
+          title={busy ? '取消' : '发送 Ctrl+Enter'}
+          onClick={send}
         >
-          {methods.map((m) => (
-            <option key={m}>{m}</option>
-          ))}
-        </select>
-        <Field
-          placeholder="Enter URL or {{baseUrl}}/path"
-          value={value.url}
-          onValue={(url) => patch({ url })}
-          onEnter={() => {
-            if (!busy) send();
-          }}
-        />
-        <button title="生成代码" aria-label="Generate Code" onClick={() => setShowCode(true)}>
-          <IconCode />
-        </button>
-        <button title="保存 Ctrl+S" className={dirty ? 'accent' : ''} onClick={save}>
-          <IconDeviceFloppy />
-        </button>
-        <button title={busy ? '取消' : '发送 Ctrl+Enter'} onClick={send}>
-          {busy ? <IconSquare /> : <IconArrowRight />}
+          {busy ? (
+            <IconSquare aria-hidden="true" fill="currentColor" size={14} />
+          ) : (
+            <IconSend aria-hidden="true" />
+          )}
+          {busy ? '取消' : '发送'}
         </button>
       </div>
       {showCode && (

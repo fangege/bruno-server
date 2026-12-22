@@ -233,10 +233,57 @@ section,
   border-color: var(--line);
   background: color-mix(in srgb, var(--hover) 45%, transparent);
 }
-.address {
+.requestBar {
   margin: 14px 16px 10px;
-  padding: 4px 9px;
+  gap: 10px;
   flex: none;
+  align-items: stretch;
+}
+.address {
+  padding: 4px 9px;
+  flex: 1;
+  min-width: 0;
+}
+.sendRequest {
+  flex: 0 0 88px;
+  background: var(--accent);
+  color: #211708;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  gap: 6px;
+}
+.sendRequest svg {
+  stroke-width: 2;
+}
+.sendRequest.cancelRequest {
+  background: #ff8787;
+  color: #381010;
+}
+.sendRequest:hover {
+  filter: brightness(1.09);
+}
+.sendRequest:active {
+  filter: brightness(0.92);
+}
+.sendRequest:focus-visible {
+  outline: 2px solid var(--fg);
+  outline-offset: 2px;
+}
+@media (max-width: 520px) {
+  .requestBar {
+    margin-inline: 8px;
+    gap: 6px;
+  }
+  .address {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+  .sendRequest {
+    flex-basis: 62px;
+    gap: 3px;
+    font-size: 13px;
+  }
 }
 .address select {
   font-weight: 600;

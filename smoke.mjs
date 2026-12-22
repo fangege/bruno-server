@@ -110,7 +110,7 @@ try {
   await page.getByLabel('环境', { exact: true }).selectOption({ label: 'Local' });
   await resolved.waitFor();
   if (process.env.BRUNO_LAYOUT_TEST === '1')
-    await page.locator('.address').screenshot({ path: 'node_modules/variable-check.png' });
+    await page.locator('.requestBar').screenshot({ path: 'node_modules/variable-check.png' });
   await address.fill('http://{{baseUrl}}/' + 'x'.repeat(250) + '/{{baseUrl}}');
   await address.press('End');
   await page.waitForFunction(
@@ -242,7 +242,8 @@ try {
   await title('保存 Ctrl+S').click();
   await page.getByText('请求已保存').waitFor();
   await page.reload();
-  await title('发送 Ctrl+Enter').click();
+  assert.equal(await title('发送 Ctrl+Enter').innerText(), '发送');
+  await button('发送').click();
   await page.locator('[aria-label="JSON response"]').waitFor();
   assert.deepEqual(JSON.parse(await page.locator('[aria-label="JSON response"]').innerText()), {
     path: '/orders?q=search',
