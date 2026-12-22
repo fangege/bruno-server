@@ -89,14 +89,41 @@ test('code generation includes GET body, recursive variables, shell escaping and
   const layers = [
     [row('EdHost', '{{host}}'), row('host', 'example.org'), { ...row('s', 'private-token'), secret: true }],
   ];
-  for (const lang of Object.values(formats).flat()) {
-    const { code } = generate(d, layers, lang, true);
-    assert.ok(code.includes('example.org/test?a='));
-    assert.doesNotMatch(code, /private-|disabled/);
-  }
-  const parsed = parseCurl(generate(d, layers, 'curl', true).code);
+  for (const [language, clients] of Object.entries(formats))
+    for (const lang of clients) {
+      const { code } = generate(d, layers, language, lang, true);
+      assert.ok(code.includes('example.org') && code.includes('/test'), language + ' ' + lang);
+      assert.doesNotMatch(code, /private-|disabled/);
+    }
+  const parsed = parseCurl(generate(d, layers, 'Shell', 'curl', true).code);
   assert.equal(JSON.parse(parsed.body).q, "O'Neil");
   assert.equal(parsed.headers[0].value, "O'Neil");
-  assert.match(generate(d, layers, 'curl', false).code, /{{EdHost}}/);
-  assert.throws(() => generate({ ...d, vars: [row('EdHost', '{{EdHost}}')] }, layers, 'curl', true), /循环/);
+  assert.match(generate(d, layers, 'Shell', 'curl', false).code, /{{EdHost}}/);
+  assert.throws(
+    () => generate({ ...d, vars: [row('EdHost', '{{EdHost}}')] }, layers, 'Shell', 'curl', true),
+    /循环/,
+  );
+});
+
+test('all original snippet targets retain templates, headers and body formats', () => {
+  assert.equal(Object.keys(formats).length, 20);
+  assert.equal(Object.values(formats).flat().length, 39);
+  const row = (name, value) => ({ name, value, enabled: true });
+  for (const mode of ['none', 'json', 'form', 'multipart', 'text']) {
+    for (const [language, clients] of Object.entries(formats))
+      for (const client of clients) {
+        const data = {
+          ...empty,
+          url: '{{baseUrl}}/test?a=b',
+          headers: [row('X-Trace', 'trace123')],
+          method: 'POST',
+          mode,
+          form: [row('field', 'testvalue')],
+          body: '{"a":"testvalue"}',
+        };
+        const { code } = generate(data, [], language, client, false);
+        for (const part of ['{{baseUrl}}', '/test', 'trace123', ...(mode === 'none' ? [] : ['testvalue'])])
+          assert.ok(code.includes(part), language + ' ' + client + ' ' + mode + ' ' + part);
+      }
+  }
 });

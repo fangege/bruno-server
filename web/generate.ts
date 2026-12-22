@@ -1,12 +1,8 @@
 import type { Data } from '../model.ts';
 import { resolver } from '../variables.ts';
 
-export const formats = {
-  Shell: ['curl', 'httpie', 'wget'],
-  JavaScript: ['fetch', 'axios'],
-  Python: ['requests'],
-};
-export type Language = keyof typeof formats;
+import { formats, convert, targetId } from './snippets.ts';
+export { formats };
 const quote = (s: string) => "'" + s.replaceAll("'", "'\\''") + "'";
 const literal = (s: string) => JSON.stringify(s);
 const sensitive = /authorization|cookie|token|secret|password|api[-_]?key|^key$/i;
@@ -19,6 +15,7 @@ const encoded = (s: string) =>
 export function generate(
   d: Data,
   layers: Data['vars'][],
+  language: string,
   format: string,
   expand: boolean,
   attachments = false,
@@ -136,7 +133,14 @@ export function generate(
   const obj = JSON.stringify(Object.fromEntries(h), null, 2);
   const join = (parts: string[]) => parts.join(' ' + String.fromCharCode(92) + '\n  ');
   let code = '';
-  if (format === 'curl') {
+  const target = targetId(language);
+  const custom =
+    (target === 'shell' && (!multipart || format === 'curl')) ||
+    (target === 'javascript' && ['fetch', 'axios'].includes(format)) ||
+    (target === 'python' && format === 'requests');
+  if (!custom) {
+    code = convert(target, format, method, url, h, d.mode, form, body);
+  } else if (format === 'curl') {
     code = join([
       'curl --request ' + method,
       '--url ' + quote(url),
@@ -145,13 +149,11 @@ export function generate(
       ...(body ? ['--data-raw ' + quote(body)] : []),
     ]);
   } else if (format === 'httpie') {
-    if (multipart) throw Error('Multipart 请切换到 curl、JavaScript 或 Python。');
     code = join([
       'http --ignore-stdin' + (body ? ' --raw=' + quote(body) : '') + ' -- ' + method + ' ' + quote(url),
       ...h.map(([n, v]) => quote(n + ':' + v)),
     ]);
   } else if (format === 'wget') {
-    if (multipart) throw Error('wget 不直接支持 Multipart，请切换到 curl。');
     code = join([
       'wget -O - --method=' + method,
       ...lines.map((l) => '--header=' + quote(l)),

@@ -209,6 +209,24 @@ try {
   assert.match(await snippet.innerText(), /await axios/);
   await page.getByLabel('代码语言').selectOption('Python');
   assert.match(await snippet.innerText(), /import requests/);
+  const selector = page.getByLabel('代码语言');
+  const langs = await selector.locator('option').allTextContents();
+  assert.equal(langs.length, 20);
+  let count = 0;
+  for (const lang of langs) {
+    await selector.selectOption(lang);
+    for (const client of await page.locator('.codeOptions button').all()) {
+      await client.click();
+      const output = await snippet.textContent();
+      assert.ok(
+        output.includes('orders') && output.includes('{{baseUrl}}') && !output.includes('demo'),
+        lang + ' ' + (await client.innerText()),
+      );
+      count++;
+    }
+  }
+  assert.equal(count, 39);
+  await selector.selectOption('Python');
   await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
   await title('复制代码').click();
   await page.getByText('已复制', { exact: true }).waitFor();
@@ -218,7 +236,9 @@ try {
   );
   await page.keyboard.press('Escape');
   await page.locator('.codeDialog').waitFor({ state: 'detached' });
-  console.log('PASS: Generate Code, draft, six formats, highlighting, variable toggle, copy and Escape');
+  console.log(
+    'PASS: Generate Code, draft, 20 targets / 39 clients, highlighting, variable toggle, copy and Escape',
+  );
   await title('保存 Ctrl+S').click();
   await page.getByText('请求已保存').waitFor();
   await page.reload();

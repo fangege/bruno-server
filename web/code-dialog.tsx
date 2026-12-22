@@ -4,11 +4,48 @@ import hljs from 'highlight.js/lib/core';
 import bash from 'highlight.js/lib/languages/bash';
 import python from 'highlight.js/lib/languages/python';
 import javascript from 'highlight.js/lib/languages/javascript';
-import { formats, generate, type Language } from './generate.ts';
+import { targetId } from './snippets.ts';
+import c from 'highlight.js/lib/languages/c';
+import clojure from 'highlight.js/lib/languages/clojure';
+import crystal from 'highlight.js/lib/languages/crystal';
+import csharp from 'highlight.js/lib/languages/csharp';
+import go from 'highlight.js/lib/languages/go';
+import http from 'highlight.js/lib/languages/http';
+import java from 'highlight.js/lib/languages/java';
+import kotlin from 'highlight.js/lib/languages/kotlin';
+import objectivec from 'highlight.js/lib/languages/objectivec';
+import ocaml from 'highlight.js/lib/languages/ocaml';
+import php from 'highlight.js/lib/languages/php';
+import powershell from 'highlight.js/lib/languages/powershell';
+import r from 'highlight.js/lib/languages/r';
+import ruby from 'highlight.js/lib/languages/ruby';
+import rust from 'highlight.js/lib/languages/rust';
+import swift from 'highlight.js/lib/languages/swift';
+import { formats, generate } from './generate.ts';
 import { copyText } from './browser.ts';
 import type { Data } from '../model.ts';
 
-hljs.registerLanguage('shell', bash);
+for (const [name, lang] of Object.entries({
+  c,
+  clojure,
+  crystal,
+  csharp,
+  go,
+  http,
+  java,
+  kotlin,
+  ocaml,
+  php,
+  powershell,
+  r,
+  ruby,
+  rust,
+  swift,
+  shell: bash,
+  objc: objectivec,
+  node: javascript,
+}))
+  hljs.registerLanguage(name, lang);
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('javascript', javascript);
 export function CodeDialog({
@@ -23,7 +60,7 @@ export function CodeDialog({
   close: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [language, choose] = useState<Language>('Shell');
+  const [language, choose] = useState('Shell');
   const [format, select] = useState('curl');
   const [expand, toggle] = useState(true);
   const [message, notify] = useState('');
@@ -38,9 +75,9 @@ export function CodeDialog({
   }, [message]);
   const result = useMemo(() => {
     try {
-      const { code, notes } = generate(value, layers, format, expand, attachments);
+      const { code, notes } = generate(value, layers, language, format, expand, attachments);
       const html =
-        code.length <= 100000 ? hljs.highlight(code, { language: language.toLowerCase() }).value : null;
+        code.length <= 100000 ? hljs.highlight(code, { language: targetId(language) }).value : null;
       return { code, notes, html };
     } catch (e) {
       return { code: '', notes: [(e as Error).message], html: null };
@@ -61,7 +98,7 @@ export function CodeDialog({
           aria-label="代码语言"
           value={language}
           onChange={(e) => {
-            const lang = e.target.value as Language;
+            const lang = e.target.value;
             choose(lang);
             select(formats[lang][0]);
             notify('');
