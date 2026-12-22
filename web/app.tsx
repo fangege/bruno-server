@@ -7,6 +7,7 @@ import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'styled-components';
 import {
   IconCube,
+  IconCode,
   IconSearch,
   IconHistory,
   IconSun,
@@ -26,14 +27,16 @@ import dark, { palette as night } from './vendor/bruno/dark.js';
 import light, { palette as day } from './vendor/bruno/light.js';
 import Method from './vendor/bruno/RequestMethod/index.js';
 import { empty, type Item, type Data, type HistoryEntry } from '../model.ts';
-import { layersFor } from '../variables.ts';
+import { layersFor, parentsFor, hasScripts } from '../variables.ts';
 import { Tools, session } from './dialogs.tsx';
-import { Editor, type Attachment, Pairs, type Result } from './editor.tsx';
+import { Layers } from './variables.tsx';
+import { Editor, GroupConfig, type Attachment, Pairs, type Result } from './editor.tsx';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import './style.css';
 
 class Conflict extends Error {}
+class ParentConflict extends Conflict {}
 function workspaceApi(workspaceId: number) {
   return async function api<T>(
     path: string,
@@ -48,6 +51,7 @@ function workspaceApi(workspaceId: number) {
       signal,
     });
     const v = await r.json();
+    if (r.status === 409 && v.parentConflict) throw new ParentConflict(v.error);
     if (r.status === 409) throw new Conflict(v.error);
     if (!r.ok) throw Error(v.error || '操作失败');
     return v;
@@ -61,6 +65,7 @@ const labels = {
   environment: '环境',
 };
 type Modal = {
+  scripts?: boolean;
   recoverId?: number;
   copy?: Data;
   kind: Item['kind'] | 'global';
@@ -122,6 +127,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [history, showHistory] = useState<HistoryEntry[] | null>(null);
   const [modal, edit] = useState<Modal | null>(null);
   const [name, rename] = useState('');
+  const [groupData, setGroupData] = useState<Data>(empty);
+  const isGroup = modal?.kind === 'collection' || modal?.kind === 'folder';
   const [vars, setVars] = useState<Data['vars']>([]);
   const [loading, load] = useState(true);
   const [pending, setPending] = useState(false);
@@ -155,6 +162,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const draft = drafts[current];
   const conflict = active && draft && draft.baseVersion !== active.version;
   const data = active && (draft?.data || active.data);
+  const parents = active ? parentsFor(items, active.parent_id) : [];
   const missing = Object.values(drafts).filter((d) => !find(d.id));
   const draftCount = Object.keys(drafts).length;
   async function latest() {
@@ -258,8 +266,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     setVars(source.vars.filter((r) => !r.stored));
     if (source.vars.some((r) => r.stored)) notify('副本不会复制已加密的请求变量，请重新填写');
   }
-  function start(kind: Item['kind'], parent_id: number | null = null, item?: Item) {
-    edit({ kind, parent_id, item });
+  function start(kind: Item['kind'], parent_id: number | null = null, item?: Item, scripts = false) {
+    setGroupData(item?.data ?? empty);
+    edit({ kind, parent_id, item, scripts });
     rename(item?.name || '');
     setVars(item?.data.vars || []);
   }
@@ -279,7 +288,12 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         edit(null);
         return;
       }
-      const body = { name, kind, parent_id, data: { ...(modal.copy || item?.data || empty), vars } };
+      const body = {
+        name,
+        kind,
+        parent_id,
+        data: { ...(isGroup ? groupData : modal.copy || item?.data || empty), vars },
+      };
       if (item) {
         const v = await api<Partial<Item>>('nodes/' + item.id, 'PUT', { ...body, version: item.version });
         setItems((list) => list.map((n) => (n.id === item.id ? { ...n, ...v } : n)));
@@ -368,12 +382,17 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       )
     )
       return;
-    if (data.preRequest || data.postResponse || data.tests) {
-      const code = JSON.stringify([data.preRequest, data.postResponse, data.tests]);
+    const chain = [...parents, { ...active, data }].filter(hasScripts);
+    if (chain.length) {
+      const code = JSON.stringify(
+        chain.map((n) => [n.id, n.data.preRequest, n.data.postResponse, n.data.tests]),
+      );
       if (trusted.current.get(current) !== code) {
         if (
           !confirm(
-            '此请求包含 JavaScript，可修改发送内容和目标地址，读取响应及运行时变量。请先检查 Script 和 Tests。信任并执行这份脚本？',
+            '脚本来源：' +
+              chain.map((n) => n.name).join(' / ') +
+              '。脚本可修改发送内容和目标地址，读取响应及运行时变量。请先检查 Script、Tests 和继承的脚本。信任并执行？',
           )
         )
           return;
@@ -384,6 +403,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     mark((m) => ({ ...m, [current]: controller }));
     try {
       const run = new ScriptRun(
+        chain,
         data,
         layersFor(items, active, env?.id ?? null, globals.vars),
         env?.data.vars ?? [],
@@ -412,6 +432,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         {
           requestId: current,
           expectedVersion: active.version,
+          expectedParents: parents.map(({ id, version }) => ({ id, version })),
           data: run.payload(),
           session,
           files,
@@ -423,7 +444,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       await run.phase('tests', response);
       if (!controller.signal.aborted) {
         response.report = run.report;
-        if (data.preRequest || data.postResponse || data.tests) {
+        if (chain.length) {
           setRuntimes((prev) => {
             const vars = new Map(prev[scope]);
             // A clear while the request was in flight must not restore old tokens.
@@ -441,6 +462,15 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           .then((rows) => showHistory((prev) => (prev ? rows : null)))
           .catch(message);
     } catch (e) {
+      if (e instanceof ParentConflict) {
+        try {
+          await latest();
+          notify(e.message);
+        } catch (err) {
+          message(err);
+        }
+        return;
+      }
       if (e instanceof Conflict) {
         await reconcile(current);
         return;
@@ -536,6 +566,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
               <div className="actions">
                 {!req && (
                   <>
+                    <button title="编辑脚本" onClick={() => start(n.kind, parent, n, true)}>
+                      <IconCode />
+                    </button>
                     <button title="新建请求" onClick={() => start('request', n.id)}>
                       <IconPlus />
                     </button>
@@ -794,6 +827,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             )}
             {active && data ? (
               <Editor
+                parents={parents}
                 key={current}
                 runtime={runtimeDisplay}
                 clearRuntime={() => {
@@ -903,7 +937,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           />
         )}
         {modal && (
-          <dialog ref={dialog} onCancel={() => edit(null)}>
+          <dialog className={isGroup ? 'groupSettings' : undefined} ref={dialog} onCancel={() => edit(null)}>
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -951,15 +985,31 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   />
                 </>
               )}
-              {modal.kind !== 'request' && (
-                <>
-                  <p>
-                    {modal.kind === 'global'
-                      ? '适用于所有集合，同名变量优先使用更具体的范围'
-                      : labels[modal.kind] + '变量'}
-                  </p>
-                  <Pairs variables rows={vars} onChange={setVars} />
-                </>
+              {isGroup ? (
+                <Layers.Provider
+                  value={[globals.vars, ...parentsFor(items, modal.parent_id).map((n) => n.data.vars), vars]}
+                >
+                  <GroupConfig
+                    initial={!!modal.scripts}
+                    dark={darkMode}
+                    value={groupData}
+                    parents={parentsFor(items, modal.parent_id)}
+                    patch={(v) => setGroupData((prev) => ({ ...prev, ...v }))}
+                  >
+                    <Pairs variables rows={vars} onChange={setVars} />
+                  </GroupConfig>
+                </Layers.Provider>
+              ) : (
+                modal.kind !== 'request' && (
+                  <>
+                    <p>
+                      {modal.kind === 'global'
+                        ? '适用于所有集合，同名变量优先使用更具体的范围'
+                        : labels[modal.kind] + '变量'}
+                    </p>
+                    <Pairs variables rows={vars} onChange={setVars} />
+                  </>
+                )
               )}
               <div className="bar controls">
                 {modal.item?.kind === 'request' && (

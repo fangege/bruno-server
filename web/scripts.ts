@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { methods, type Data } from '../model.ts';
+import { methods, type Data, type Item } from '../model.ts';
 import type { Result } from './editor.tsx';
 
 const output = z.object({
@@ -18,7 +18,20 @@ const output = z.object({
     .array(z.object({ name: z.string().trim().min(1).max(255), value: z.unknown().optional() }))
     .max(200),
 });
-export type Report = { results: z.infer<typeof output>['results']; logs: string[]; errors: string[] };
+export const stages = ['preRequest', 'postResponse', 'tests'] as const;
+export type Stage = (typeof stages)[number];
+export function sourceLabel(n: Item) {
+  return '[' + (n.kind === 'collection' ? '集合' : n.kind === 'folder' ? '文件夹' : '请求') + '] ' + n.name;
+}
+export function executionOrder(chain: Item[], stage: Stage) {
+  const entries = chain.filter((n) => n.data[stage]?.trim());
+  return stage === 'postResponse' ? entries.reverse() : entries;
+}
+export type Report = {
+  results: (z.infer<typeof output>['results'][number] & { origin: string })[];
+  logs: string[];
+  errors: string[];
+};
 export type Runtime = Map<string, unknown>;
 export function runtimeRows(vars: Runtime) {
   return Array.from(vars, ([name, v]) => ({
@@ -69,23 +82,32 @@ export class ScriptRun {
   layers: Data['vars'][];
   environment: Data['vars'];
   signal: AbortSignal;
+  chain: Item[];
   constructor(
+    chain: Item[],
     data: Data,
     layers: Data['vars'][],
     environment: Data['vars'],
     runtime: Runtime,
     signal: AbortSignal,
   ) {
+    this.chain = chain;
     this.data = data;
     this.layers = layers;
     this.environment = environment;
     this.vars = new Map(runtime);
     this.signal = signal;
   }
-  async phase(stage: 'preRequest' | 'postResponse' | 'tests', response?: Result) {
+  async phase(stage: Stage, response?: Result) {
+    for (const n of executionOrder(this.chain, stage)) {
+      if (this.signal.aborted) return;
+      await this.execute(stage, n, response);
+    }
+  }
+  private async execute(stage: Stage, node: Item, response?: Result) {
+    const origin = sourceLabel(node) + ' · ' + stage;
+    const source = node.data[stage];
     const d = this.data;
-    const source = d[stage];
-    if (!source?.trim()) return;
     try {
       const out = await run(
         {
@@ -121,8 +143,8 @@ export class ScriptRun {
       if (next.size > 200 || JSON.stringify([...next]).length > 131072)
         throw Error('运行时变量超过 200 项或 128K 字符');
       this.vars = next;
-      this.report.results.push(...out.results);
-      this.report.logs.push(...out.logs.map((line) => stage + ' · ' + line));
+      this.report.results.push(...out.results.map((t) => ({ ...t, origin })));
+      this.report.logs.push(...out.logs.map((line) => origin + ' · ' + line));
       if (stage === 'preRequest') {
         const { headers = {}, ...changes } = out.changes;
         const rows = d.headers.filter((h) => !Object.hasOwn(headers, h.name.toLowerCase()));
@@ -132,7 +154,7 @@ export class ScriptRun {
         this.data = { ...d, ...changes, headers: rows, auth: overrideAuth ? 'none' : d.auth };
       }
     } catch (e) {
-      const message = stage + ' · ' + (e as Error).message;
+      const message = origin + ' · ' + (e as Error).message;
       if (stage === 'preRequest') throw Error(message + '（未发送）');
       this.report.errors.push(message);
     }

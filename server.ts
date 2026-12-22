@@ -8,7 +8,7 @@ import express from 'express';
 import mysql, { type RowDataPacket, type ResultSetHeader } from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
-import { layersFor } from './variables.ts';
+import { layersFor, parentsFor, hasScripts } from './variables.ts';
 import { rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
 import { execute, prepare } from './execute.ts';
 
@@ -224,6 +224,7 @@ app.post('/api/send', async (req, res) => {
       base.extend({
         data,
         expectedVersion: id.optional(),
+        expectedParents: z.array(z.object({ id, version: id })).optional(),
         session: z.uuid().optional(),
         files: z
           .array(z.object({ name: z.string().min(1), filename: z.string().min(1), bytes: z.string() }))
@@ -237,10 +238,23 @@ app.post('/api/send', async (req, res) => {
   if ('expectedVersion' in v && v.expectedVersion !== undefined && request?.version !== v.expectedVersion)
     return res.status(409).json({ error: '请求已更新或删除，尚未发送' });
   if (!request) throw new Problem('找不到请求');
+  const parents = parentsFor(list, request.parent_id);
+  if (!('storedVersion' in v)) {
+    const seen = v.expectedParents;
+    if (
+      seen
+        ? seen.length !== parents.length ||
+          parents.some((p, i) => seen[i].id !== p.id || seen[i].version !== p.version)
+        : parents.some(hasScripts)
+    )
+      return res
+        .status(409)
+        .json({ error: '集合或文件夹已更新，请核对继承脚本后重试', parentConflict: true });
+  }
   const layers = layersFor(list, request, v.environmentId, (await globals(res.locals.workspaceId)).vars);
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
-  if (stored && (request.data.preRequest || request.data.postResponse || request.data.tests))
+  if (stored && (hasScripts(request) || parents.some(hasScripts)))
     throw new Problem('含脚本的请求目前仅支持 Web 执行');
   const config = prepare(
     stored ? request.data : { ...v.data, vars: mergeSecrets(v.data.vars, request.data.vars) },

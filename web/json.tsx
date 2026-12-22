@@ -221,8 +221,12 @@ export function JsonEditor({
     <div className="jsonEditor">
       {!plain && (
         <div className="bar">
-          <button onClick={() => foldAll(editor.current!)}>全部折叠</button>
-          <button onClick={() => unfoldAll(editor.current!)}>全部展开</button>
+          <button type="button" onClick={() => foldAll(editor.current!)}>
+            全部折叠
+          </button>
+          <button type="button" onClick={() => unfoldAll(editor.current!)}>
+            全部展开
+          </button>
         </div>
       )}
       <div className="cmHost" ref={host} />

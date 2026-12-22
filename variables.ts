@@ -1,13 +1,22 @@
 import { Problem, type Data, type Item } from './model.ts';
-export function layersFor(list: Item[], request: Item, environmentId: number | null, globals: Data['vars']) {
-  let root = request;
-  const layers: Data['vars'][] = [];
-  while (root.parent_id) {
-    const parent = list.find((n) => n.id === root.parent_id);
-    if (!parent) throw new Problem('集合已变化');
-    layers.unshift(parent.data.vars);
-    root = parent;
+export function parentsFor(list: Item[], parentId: number | null) {
+  const parents: Item[] = [];
+  while (parentId !== null) {
+    const parent = list.find((n) => n.id === parentId);
+    if (!parent || parents.includes(parent) || !['folder', 'collection'].includes(parent.kind))
+      throw new Problem('集合已变化');
+    parents.unshift(parent);
+    parentId = parent.parent_id;
   }
+  return parents;
+}
+export function hasScripts(n: Item) {
+  return !!(n.data.preRequest?.trim() || n.data.postResponse?.trim() || n.data.tests?.trim());
+}
+export function layersFor(list: Item[], request: Item, environmentId: number | null, globals: Data['vars']) {
+  const parents = parentsFor(list, request.parent_id);
+  const root = parents[0] ?? request;
+  const layers = parents.map((n) => n.data.vars);
   if (environmentId) {
     const env = list.find(
       (n) => n.id === environmentId && n.kind === 'environment' && n.parent_id === root.id,

@@ -981,3 +981,32 @@ footer button {
 .scriptTools {
   font-size: 12px;
 }
+
+dialog.groupSettings,
+dialog.inherited {
+  width: min(780px, 94vw);
+  max-height: 90dvh;
+}
+.groupSettings .nav {
+  margin: 12px 0;
+}
+.groupSettings .jsonEditor {
+  height: clamp(190px, 40dvh, 520px);
+}
+.groupSettings .scriptTools {
+  margin-bottom: 10px;
+}
+.scriptTools {
+  flex-wrap: wrap;
+}
+.inherited pre {
+  margin: 8px 0 18px;
+  padding: 12px;
+  background: var(--hover);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.inherited strong,
+.scriptReport small {
+  overflow-wrap: anywhere;
+}

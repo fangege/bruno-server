@@ -64,7 +64,17 @@ npm start
 
 草稿和编辑前快照在本地加密，密钥也保存在同一浏览器中。同源脚本和共用浏览器配置的用户仍可读取内容。导出的 JSON 是明文，可能含凭据。更换站点地址、浏览器或设备不会同步草稿，清除站点数据会删除草稿。
 
-## 请求脚本和测试
+## 集合、文件夹和请求脚本
+
+在左侧集合或文件夹上悬停，点击「编辑脚本」，也可以在节点设置中切换 Variables、Script 和 Tests。编辑完成后点击弹窗底部「保存」。父级脚本自动应用到所有后代请求，无需逐条复制。在子文件夹或请求的 Script 或 Tests 中点击「继承的脚本」可核对来源、版本和执行顺序。
+
+| 阶段 | 顺序 |
+| --- | --- |
+| Pre Request | 集合 → 外层文件夹 → 内层文件夹 → 请求 |
+| Post Response | 请求 → 内层文件夹 → 外层文件夹 → 集合 |
+| Tests | 集合 → 外层文件夹 → 内层文件夹 → 请求 |
+
+各层共享本次请求配置与运行时变量。后执行的前置脚本可以覆盖先前设置的同名请求头和变量。任一前置脚本抛错时不发送。后置脚本或测试出错时保留响应并继续其余层级，测试结果、日志及异常都会标注来源。父级版本过期时，Web 会拦截发送并更新集合树，核对后再发送。
 
 在 Web 请求编辑器打开 **Script → Pre Request / Post Response** 或 **Tests**。支持 JavaScript 高亮、折叠、API 补全、Ctrl+Space 和插入示例。首次发送或脚本修改后需要确认信任。脚本随 Ctrl+S 保存到请求配置，共享工作区可读，请勿将凭据硬编码进脚本。
 
@@ -95,7 +105,7 @@ test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000)
 - `req` 提供 getUrl/setUrl、getMethod/setMethod、getHeader/getHeaders/setHeader/deleteHeader、getBody/setBody。修改只影响本次发送。读取的是编辑器配置，不含代理自动添加的 Cookie 和认证头。正文接口面向文本和 JSON。
 - `res` 在 Post Response 和 Tests 可用，提供 getBody、getHeader/getHeaders、getStatus、getStatusText、getResponseTime。各阶段使用独立 QuickJS 实例，通过 bru.setVar 传递 JSON 可序列化数据。
 - **Vars** 可查看变量名和清空运行时变量。变量按标签页、工作区、集合和环境隔离，随请求交给代理解析，不写共享环境。刷新页面或切换工作区会清空。运行时最多 200 项，序列化总长最多 128K 字符。测试和日志仅保留在当前页面，日志或失败信息中可能包含敏感数据。
-- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本，不支持 require、异步请求、集合和文件夹脚本。MCP 暂不执行带脚本的请求。
+- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本，不支持 require 或异步请求。MCP 暂不执行带有自身或继承脚本的请求。
 
 ## 编辑与导入
 

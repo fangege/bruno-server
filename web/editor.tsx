@@ -3,7 +3,7 @@ import { copyText } from './browser.ts';
 import { JsonEditor } from './json.tsx';
 export type Attachment = { name: string; file: File };
 import { Field, Layers } from './variables.tsx';
-import { useState } from 'react';
+import { useState, useRef } from 'react';
 import {
   IconTrash,
   IconCopy,
@@ -13,7 +13,8 @@ import {
   IconSquare,
   IconWorld,
 } from '@tabler/icons-react';
-import { methods, type Data } from '../model.ts';
+import { executionOrder, sourceLabel, stages, type Stage } from './scripts.ts';
+import { methods, type Data, type Item } from '../model.ts';
 import { useTheme } from 'styled-components';
 export type Result = {
   report?: import('./scripts.ts').Report;
@@ -116,7 +117,148 @@ function Code({ text }: { text: string }) {
     </pre>
   );
 }
+const titles = { preRequest: 'Pre Request', postResponse: 'Post Response', tests: 'Tests' };
+export function ScriptEditor({
+  parents,
+  panel,
+  value,
+  patch,
+  dark,
+}: {
+  parents: Item[];
+  panel: 'Script' | 'Tests';
+  value: Data;
+  patch: (v: Partial<Data>) => void;
+  dark: boolean;
+}) {
+  const [phase, setPhase] = useState<'preRequest' | 'postResponse'>('preRequest');
+  const script: Stage = panel === 'Tests' ? 'tests' : phase;
+  const preview = useRef<HTMLDialogElement>(null);
+  const count = stages.reduce((n, s) => n + executionOrder(parents, s).length, 0);
+  return (
+    <>
+      <div className="bar scriptTools">
+        {panel === 'Script' ? (
+          <>
+            <button
+              type="button"
+              className={phase === 'preRequest' ? 'active' : ''}
+              onClick={() => setPhase('preRequest')}
+            >
+              Pre Request
+            </button>
+            <button
+              type="button"
+              className={phase === 'postResponse' ? 'active' : ''}
+              onClick={() => setPhase('postResponse')}
+            >
+              Post Response
+            </button>
+          </>
+        ) : (
+          <strong>Tests · Chai</strong>
+        )}
+        <i />
+        {count > 0 && (
+          <button type="button" className="accent" onClick={() => preview.current?.showModal()}>
+            继承的脚本 ({count})
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!!value[script]}
+          onClick={() =>
+            patch({
+              [script]:
+                script === 'tests'
+                  ? 'test("HTTP 200", () => {\n  expect(res.getStatus()).to.equal(200);\n});'
+                  : script === 'preRequest'
+                    ? 'bru.setVar("timestamp", Date.now());'
+                    : 'const body = res.getBody();\nif (body?.token) bru.setVar("token", body.token);',
+            })
+          }
+        >
+          插入示例
+        </button>
+      </div>
+      <JsonEditor
+        key={script}
+        script={script}
+        dark={dark}
+        text={value[script] ?? ''}
+        change={(text) => patch({ [script]: text })}
+      />
+
+      {count > 0 && (
+        <dialog className="inherited" ref={preview}>
+          <div className="bar">
+            <h3>继承的脚本</h3>
+            <i />
+            <button type="button" onClick={() => preview.current?.close()}>
+              关闭
+            </button>
+          </div>
+          <p>前置脚本和测试从集合向下执行，后置脚本从当前节点向上执行。请在对应集合或文件夹中修改。</p>
+          {stages.map((s) => {
+            const nodes = executionOrder(parents, s);
+            return nodes.length ? (
+              <div key={s}>
+                <h4>{titles[s]}</h4>
+                {nodes.map((n) => (
+                  <div key={n.id}>
+                    <strong>
+                      {sourceLabel(n)} · v{n.version}
+                    </strong>
+                    <pre>{n.data[s]}</pre>
+                  </div>
+                ))}
+              </div>
+            ) : null;
+          })}
+        </dialog>
+      )}
+    </>
+  );
+}
+export function GroupConfig({
+  value,
+  patch,
+  dark,
+  parents,
+  initial,
+  children,
+}: {
+  value: Data;
+  patch: (v: Partial<Data>) => void;
+  dark: boolean;
+  parents: Item[];
+  initial: boolean;
+  children: React.ReactNode;
+}) {
+  const [tab, setTab] = useState(initial ? 'Script' : 'Variables');
+  return (
+    <>
+      <div className="nav bar">
+        {['Variables', 'Script', 'Tests'].map((t) => (
+          <button key={t} type="button" className={tab === t ? 'active' : ''} onClick={() => setTab(t)}>
+            {t}
+            {(t === 'Script' && (value.preRequest || value.postResponse)) ||
+            (t === 'Tests' && value.tests) ? (
+              <sup>●</sup>
+            ) : null}
+          </button>
+        ))}
+      </div>
+      {tab === 'Script' || tab === 'Tests' ? (
+        <ScriptEditor parents={parents} panel={tab} value={value} patch={patch} dark={dark} />
+      ) : (
+        children
+      )}
+    </>
+  );
+}
 export function Editor({
+  parents,
   runtime,
   clearRuntime,
   layers,
@@ -132,6 +274,7 @@ export function Editor({
   error,
   dirty,
 }: {
+  parents: Item[];
   runtime: Rows;
   clearRuntime: () => void;
   dark: boolean;
@@ -147,13 +290,11 @@ export function Editor({
   error?: string;
   dirty: boolean;
 }) {
-  const [phase, setPhase] = useState<'preRequest' | 'postResponse'>('preRequest');
-
   const report = response?.report;
   const failed = (report?.results.filter((t) => !t.passed).length ?? 0) + (report?.errors.length ?? 0);
   const [showCode, setShowCode] = useState(false);
   const [panel, pick] = useState('Params');
-  const script = panel === 'Tests' ? 'tests' : phase;
+
   const [view, setView] = useState('Response');
   const [raw, setRaw] = useState(false);
   const [copied, copy] = useState(false);
@@ -249,49 +390,7 @@ export function Editor({
           <div className="inside">
             {panel === 'Script' || panel === 'Tests' ? (
               <>
-                <div className="bar scriptTools">
-                  {panel === 'Script' ? (
-                    <>
-                      <button
-                        className={phase === 'preRequest' ? 'active' : ''}
-                        onClick={() => setPhase('preRequest')}
-                      >
-                        Pre Request
-                      </button>
-                      <button
-                        className={phase === 'postResponse' ? 'active' : ''}
-                        onClick={() => setPhase('postResponse')}
-                      >
-                        Post Response
-                      </button>
-                    </>
-                  ) : (
-                    <strong>Tests · Chai</strong>
-                  )}
-                  <i />
-                  <button
-                    disabled={!!value[script]}
-                    onClick={() =>
-                      patch({
-                        [script]:
-                          script === 'tests'
-                            ? 'test("HTTP 200", () => {\n  expect(res.getStatus()).to.equal(200);\n});'
-                            : script === 'preRequest'
-                              ? 'bru.setVar("timestamp", Date.now());'
-                              : 'const body = res.getBody();\nif (body?.token) bru.setVar("token", body.token);',
-                      })
-                    }
-                  >
-                    插入示例
-                  </button>
-                </div>
-                <JsonEditor
-                  key={script}
-                  script={script}
-                  dark={dark}
-                  text={value[script] ?? ''}
-                  change={(text) => patch({ [script]: text })}
-                />
+                <ScriptEditor value={value} patch={patch} dark={dark} panel={panel} parents={parents} />{' '}
               </>
             ) : panel === 'Body' ? (
               <>
@@ -513,7 +612,8 @@ export function Editor({
               )}
               {report?.results.map((t, i) => (
                 <div key={i}>
-                  <strong className={t.passed ? 'ok' : 'bad'}>{t.passed ? '通过' : '失败'}</strong> {t.name}
+                  <strong className={t.passed ? 'ok' : 'bad'}>{t.passed ? '通过' : '失败'}</strong>{' '}
+                  <small className="muted">{t.origin}</small> {t.name}
                   {t.error && <pre>{t.error}</pre>}
                 </div>
               ))}
