@@ -4,7 +4,7 @@ import type { Draft } from './drafts.ts';
 import { IconX } from '@tabler/icons-react';
 function fields(base: Data, next: Data) {
   return (
-    (Object.keys(base) as (keyof Data)[])
+    (Object.keys({ ...base, ...next }) as (keyof Data)[])
       .filter((k) => JSON.stringify(base[k]) !== JSON.stringify(next[k]))
       .join('、') || '无配置差异'
   );

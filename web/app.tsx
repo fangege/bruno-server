@@ -1,7 +1,8 @@
+import { ScriptRun, runtimeRows, type Runtime } from './scripts.ts';
 import { useDrafts, type Draft } from './drafts.ts';
 import { DraftPanel } from './draft-panel.tsx';
 import { WorkspacePicker } from './workspaces.tsx';
-import { useEffect, useState, useRef } from 'react';
+import { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'styled-components';
 import {
@@ -140,6 +141,16 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const collection = ancestor(active) ?? ancestor(find(focus)) ?? items.find((n) => n.kind === 'collection');
   const environments = items.filter((n) => n.kind === 'environment' && n.parent_id === collection?.id);
   const env = environments.find((e) => e.id === envs[collection?.id || 0]);
+  const scope = collection?.id + '-' + (env?.id ?? 0);
+  const [runtimes, setRuntimes] = useState<Record<string, Runtime>>({});
+  const resets = useRef(new Map<string, number>());
+  const generation = resets.current.get(scope) ?? 0;
+  const runtime = runtimes[scope];
+  const runtimeDisplay = useMemo(
+    () => runtimeRows(runtime ?? new Map()).map((v) => ({ ...v, value: '', secret: true })),
+    [runtime],
+  );
+  const trusted = useRef(new Map<number, string>());
   const group = (!active && find(focus)) || collection;
   const draft = drafts[current];
   const conflict = active && draft && draft.baseVersion !== active.version;
@@ -357,11 +368,31 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       )
     )
       return;
+    if (data.preRequest || data.postResponse || data.tests) {
+      const code = JSON.stringify([data.preRequest, data.postResponse, data.tests]);
+      if (trusted.current.get(current) !== code) {
+        if (
+          !confirm(
+            '此请求包含 JavaScript，可修改发送内容和目标地址，读取响应及运行时变量。请先检查 Script 和 Tests。信任并执行这份脚本？',
+          )
+        )
+          return;
+        trusted.current.set(current, code);
+      }
+    }
     const controller = new AbortController();
     mark((m) => ({ ...m, [current]: controller }));
     try {
+      const run = new ScriptRun(
+        data,
+        layersFor(items, active, env?.id ?? null, globals.vars),
+        env?.data.vars ?? [],
+        runtime ?? new Map(),
+        controller.signal,
+      );
+      await run.phase('preRequest');
       const files =
-        data.mode === 'multipart' && !['GET', 'HEAD'].includes(data.method)
+        run.data.mode === 'multipart' && !['GET', 'HEAD'].includes(run.data.method)
           ? await Promise.all(
               (attachments[current] ?? []).map(async ({ name, file }) => {
                 if (!name.trim()) throw Error('请填写文件字段名');
@@ -381,13 +412,28 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         {
           requestId: current,
           expectedVersion: active.version,
-          data,
+          data: run.payload(),
           session,
           files,
           environmentId: env?.id ?? null,
         },
         controller.signal,
       );
+      await run.phase('postResponse', response);
+      await run.phase('tests', response);
+      if (!controller.signal.aborted) {
+        response.report = run.report;
+        if (data.preRequest || data.postResponse || data.tests) {
+          setRuntimes((prev) => {
+            const vars = new Map(prev[scope]);
+            // A clear while the request was in flight must not restore old tokens.
+            if ((resets.current.get(scope) ?? 0) !== generation) return prev;
+            for (const k of (runtime ?? new Map()).keys()) if (!run.vars.has(k)) vars.delete(k);
+            for (const [k, v] of run.vars) if (!runtime?.has(k) || runtime.get(k) !== v) vars.set(k, v);
+            return { ...prev, [scope]: vars };
+          });
+        }
+      } else response.warning = '请求已发送，脚本执行已取消';
       receive((m) => ({ ...m, [current]: { response } }));
       if (response.warning) notify(response.warning);
       if (history)
@@ -749,6 +795,11 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             {active && data ? (
               <Editor
                 key={current}
+                runtime={runtimeDisplay}
+                clearRuntime={() => {
+                  resets.current.set(scope, generation + 1);
+                  setRuntimes((prev) => ({ ...prev, [scope]: new Map() }));
+                }}
                 dark={darkMode}
                 files={attachments[current] ?? []}
                 setFiles={(files) => setAttachments((all) => ({ ...all, [current]: files }))}

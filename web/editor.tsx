@@ -16,6 +16,7 @@ import {
 import { methods, type Data } from '../model.ts';
 import { useTheme } from 'styled-components';
 export type Result = {
+  report?: import('./scripts.ts').Report;
   body: string;
   status: number;
   statusText: string;
@@ -116,6 +117,8 @@ function Code({ text }: { text: string }) {
   );
 }
 export function Editor({
+  runtime,
+  clearRuntime,
   layers,
   dark,
   files,
@@ -129,6 +132,8 @@ export function Editor({
   error,
   dirty,
 }: {
+  runtime: Rows;
+  clearRuntime: () => void;
   dark: boolean;
   files: Attachment[];
   setFiles: (f: Attachment[]) => void;
@@ -142,8 +147,13 @@ export function Editor({
   error?: string;
   dirty: boolean;
 }) {
+  const [phase, setPhase] = useState<'preRequest' | 'postResponse'>('preRequest');
+
+  const report = response?.report;
+  const failed = (report?.results.filter((t) => !t.passed).length ?? 0) + (report?.errors.length ?? 0);
   const [showCode, setShowCode] = useState(false);
   const [panel, pick] = useState('Params');
+  const script = panel === 'Tests' ? 'tests' : phase;
   const [view, setView] = useState('Response');
   const [raw, setRaw] = useState(false);
   const [copied, copy] = useState(false);
@@ -160,7 +170,7 @@ export function Editor({
         : pretty(response.body)
     : '';
   return (
-    <Layers.Provider value={[...layers, value.vars]}>
+    <Layers.Provider value={[...layers, value.vars, runtime]}>
       <div className="requestBar bar">
         <div className="address bar">
           <select
@@ -213,17 +223,21 @@ export function Editor({
       <div className="split">
         <section>
           <div className="bar nav">
-            {['Params', 'Body', 'Headers', 'Auth', 'Vars'].map((p) => {
+            {['Params', 'Body', 'Headers', 'Auth', 'Vars', 'Script', 'Tests'].map((p) => {
               const count =
-                p === 'Params'
-                  ? value.params.length
-                  : p === 'Headers'
-                    ? value.headers.length
-                    : p === 'Vars'
-                      ? value.vars.length
-                      : p === 'Body'
-                        ? Number(value.mode !== 'none')
-                        : Number(value.auth === 'bearer' ? !!value.token : value.auth !== 'none');
+                p === 'Script'
+                  ? Number(!!value.preRequest) + Number(!!value.postResponse)
+                  : p === 'Tests'
+                    ? Number(!!value.tests)
+                    : p === 'Params'
+                      ? value.params.length
+                      : p === 'Headers'
+                        ? value.headers.length
+                        : p === 'Vars'
+                          ? value.vars.length
+                          : p === 'Body'
+                            ? Number(value.mode !== 'none')
+                            : Number(value.auth === 'bearer' ? !!value.token : value.auth !== 'none');
               return (
                 <button key={p} className={panel === p ? 'active' : ''} onClick={() => pick(p)}>
                   {p}
@@ -233,7 +247,53 @@ export function Editor({
             })}
           </div>
           <div className="inside">
-            {panel === 'Body' ? (
+            {panel === 'Script' || panel === 'Tests' ? (
+              <>
+                <div className="bar scriptTools">
+                  {panel === 'Script' ? (
+                    <>
+                      <button
+                        className={phase === 'preRequest' ? 'active' : ''}
+                        onClick={() => setPhase('preRequest')}
+                      >
+                        Pre Request
+                      </button>
+                      <button
+                        className={phase === 'postResponse' ? 'active' : ''}
+                        onClick={() => setPhase('postResponse')}
+                      >
+                        Post Response
+                      </button>
+                    </>
+                  ) : (
+                    <strong>Tests · Chai</strong>
+                  )}
+                  <i />
+                  <button
+                    disabled={!!value[script]}
+                    onClick={() =>
+                      patch({
+                        [script]:
+                          script === 'tests'
+                            ? 'test("HTTP 200", () => {\n  expect(res.getStatus()).to.equal(200);\n});'
+                            : script === 'preRequest'
+                              ? 'bru.setVar("timestamp", Date.now());'
+                              : 'const body = res.getBody();\nif (body?.token) bru.setVar("token", body.token);',
+                      })
+                    }
+                  >
+                    插入示例
+                  </button>
+                </div>
+                <JsonEditor
+                  key={script}
+                  script={script}
+                  dark={dark}
+                  text={value[script] ?? ''}
+                  change={(text) => patch({ [script]: text })}
+                />
+              </>
+            ) : panel === 'Body' ? (
               <>
                 <div className="bar">
                   <select
@@ -385,6 +445,25 @@ export function Editor({
                   rows={value[field]}
                   onChange={(rows) => patch({ [field]: rows })}
                 />
+                {panel === 'Vars' && (
+                  <div className="runtime">
+                    <div className="bar">
+                      <strong>运行时变量 · {runtime.length}</strong>
+                      <i />
+                      <button disabled={!runtime.length} onClick={clearRuntime}>
+                        清空运行时变量
+                      </button>
+                    </div>
+                    <p className="muted">仅当前标签页、集合和环境有效，刷新或切换工作区后清空。</p>
+                    {runtime.map((r) => (
+                      <div className="bar" key={r.name}>
+                        <code>{'{{' + r.name + '}}'}</code>
+                        <i />
+                        ••••••
+                      </div>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -396,6 +475,18 @@ export function Editor({
                 {p}
               </button>
             ))}
+            <button className={view === 'report' ? 'active' : ''} onClick={() => setView('report')}>
+              测试结果
+              {report && (failed || report.results.length || report.logs.length) ? (
+                <span className={failed ? 'bad' : 'ok'}>
+                  {failed
+                    ? failed + ' 失败'
+                    : report.results.length
+                      ? report.results.length + ' 通过'
+                      : '日志'}
+                </span>
+              ) : null}
+            </button>
             <i />
             {response && !busy && (
               <div className="metrics">
@@ -410,6 +501,29 @@ export function Editor({
             <div className="center">Sending…</div>
           ) : error ? (
             <p className="bad">{error}</p>
+          ) : response && view === 'report' ? (
+            <div className="scriptReport">
+              {report?.errors.map((s, i) => (
+                <p key={i} className="bad">
+                  {s}
+                </p>
+              ))}
+              {!report?.results.length && !report?.errors.length && (
+                <p className="muted">本次请求没有测试断言</p>
+              )}
+              {report?.results.map((t, i) => (
+                <div key={i}>
+                  <strong className={t.passed ? 'ok' : 'bad'}>{t.passed ? '通过' : '失败'}</strong> {t.name}
+                  {t.error && <pre>{t.error}</pre>}
+                </div>
+              ))}
+              {!!report?.logs.length && (
+                <>
+                  <h4>Console</h4>
+                  <pre>{report.logs.join('\n')}</pre>
+                </>
+              )}
+            </div>
           ) : response ? (
             <>
               <div className="bar tools">

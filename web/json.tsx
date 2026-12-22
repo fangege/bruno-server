@@ -2,6 +2,90 @@ import { useEffect, useRef, useContext } from 'react';
 import { basicSetup } from 'codemirror';
 import { EditorView, Decoration, MatchDecorator, ViewPlugin, keymap } from '@codemirror/view';
 import { EditorState, StateEffect, Prec } from '@codemirror/state';
+import { javascript } from '@codemirror/lang-javascript';
+import { snippetCompletion, type CompletionContext } from '@codemirror/autocomplete';
+const apis = {
+  bru: [
+    'getVar',
+    'setVar',
+    'deleteVar',
+    'getAllVars',
+    'interpolate',
+    'getEnvVar',
+    'setEnvVar',
+    'deleteEnvVar',
+    'getGlobalEnvVar',
+    'getRequestVar',
+  ],
+  req: [
+    'getUrl',
+    'setUrl',
+    'getMethod',
+    'setMethod',
+    'getBody',
+    'setBody',
+    'getHeader',
+    'getHeaders',
+    'setHeader',
+    'deleteHeader',
+  ],
+  res: ['getBody', 'getStatus', 'getStatusText', 'getHeader', 'getHeaders', 'getResponseTime'],
+  console: ['log', 'info', 'warn', 'error'],
+};
+function completeScript(pre: boolean, names: string[], ctx: CompletionContext) {
+  const variable = ctx.matchBefore(/bru\.(?:getVar|getEnvVar|getRequestVar|getGlobalEnvVar)\(["'][^"']*/);
+  if (variable)
+    return {
+      from: variable.to - variable.text.split(/["']/).pop()!.length,
+      options: names.map((label) => ({ label, type: 'variable' })),
+    };
+  const m = ctx.matchBefore(/\b(?:bru|req|res|console)\.\w*/);
+  if (m) {
+    const obj = m.text.split('.')[0] as keyof typeof apis;
+    if (pre && obj === 'res') return null;
+    return {
+      from: m.from + obj.length + 1,
+      options: apis[obj].map((label) =>
+        snippetCompletion(
+          label +
+            '(' +
+            (label.startsWith('set') ||
+            [
+              'getVar',
+              'log',
+              'getEnvVar',
+              'getHeader',
+              'interpolate',
+              'deleteVar',
+              'deleteEnvVar',
+              'getRequestVar',
+              'getGlobalEnvVar',
+              'deleteHeader',
+              'warn',
+              'info',
+              'error',
+            ].includes(label)
+              ? '#{}'
+              : '') +
+            ')',
+          { label, type: 'function' },
+        ),
+      ),
+    };
+  }
+  const word = ctx.matchBefore(/\w+/);
+  if (!word && !ctx.explicit) return null;
+  return {
+    from: word?.from ?? ctx.pos,
+    options: [
+      ...Object.keys(apis)
+        .filter((label) => !pre || label !== 'res')
+        .map((label) => ({ label, type: 'variable' })),
+      snippetCompletion('test("#{名称}", () => {\n\t#{}\n});', { label: 'test', type: 'function' }),
+      snippetCompletion('expect(#{value}).to.equal(#{expected})', { label: 'expect', type: 'function' }),
+    ],
+  };
+}
 import { json } from '@codemirror/lang-json';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { foldAll, unfoldAll } from '@codemirror/language';
@@ -29,11 +113,13 @@ function variableMarks(scopes: React.RefObject<ReturnType<typeof variableDisplay
 export function JsonEditor({
   text,
   plain = false,
+  script,
   change,
   dark,
 }: {
   text: string;
   plain?: boolean;
+  script?: string;
   change?: (s: string) => void;
   dark: boolean;
 }) {
@@ -65,11 +151,13 @@ export function JsonEditor({
       doc: text,
       extensions: [
         basicSetup,
-        plain ? [] : json(),
+        script ? javascript() : plain ? [] : json(),
         readonly ? [] : variableMarks(display),
         dark ? oneDark : [],
         EditorView.lineWrapping,
-        EditorView.contentAttributes.of({ 'aria-label': readonly ? 'JSON response' : 'Request body' }),
+        EditorView.contentAttributes.of({
+          'aria-label': script ?? (readonly ? 'JSON response' : 'Request body'),
+        }),
         EditorState.readOnly.of(readonly),
         EditorView.editable.of(!readonly),
         readonly
@@ -79,29 +167,32 @@ export function JsonEditor({
               autocompletion({
                 interactionDelay: 0,
                 activateOnTypingDelay: 60,
-                override: [
-                  (ctx) => {
-                    const prefix = ctx.matchBefore(/\{\{[^{}\n]*/);
-                    if (!prefix) return null;
-                    return {
-                      from: prefix.from + 2,
-                      options: display.current.names.map((name) => ({
-                        label: name,
-                        type: 'variable',
-                        apply(view, _completion, from, to) {
-                          const end =
-                            to + completionEnd(view.state.doc.sliceString(to, view.state.doc.lineAt(to).to));
-                          const insert = name + '}}';
-                          view.dispatch({
-                            changes: { from, to: end, insert },
-                            selection: { anchor: from + insert.length },
-                            userEvent: 'input.complete',
-                          });
-                        },
-                      })),
-                    };
-                  },
-                ],
+                override: script
+                  ? [(ctx) => completeScript(script === 'preRequest', display.current.names, ctx)]
+                  : [
+                      (ctx) => {
+                        const prefix = ctx.matchBefore(/\{\{[^{}\n]*/);
+                        if (!prefix) return null;
+                        return {
+                          from: prefix.from + 2,
+                          options: display.current.names.map((name) => ({
+                            label: name,
+                            type: 'variable',
+                            apply(view, _completion, from, to) {
+                              const end =
+                                to +
+                                completionEnd(view.state.doc.sliceString(to, view.state.doc.lineAt(to).to));
+                              const insert = name + '}}';
+                              view.dispatch({
+                                changes: { from, to: end, insert },
+                                selection: { anchor: from + insert.length },
+                                userEvent: 'input.complete',
+                              });
+                            },
+                          })),
+                        };
+                      },
+                    ],
               }),
             ],
         EditorView.updateListener.of((update) => {
@@ -114,7 +205,7 @@ export function JsonEditor({
       view.destroy();
       editor.current = null;
     };
-  }, [dark, readonly, plain]);
+  }, [dark, readonly, plain, script]);
   useEffect(() => {
     const view = editor.current;
     if (view && view.state.doc.toString() !== text) {

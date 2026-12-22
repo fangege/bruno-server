@@ -953,3 +953,31 @@ footer button {
 .draftList small {
   color: var(--muted);
 }
+
+.scriptTools button.active {
+  color: var(--accent);
+  background: var(--bg);
+}
+.scriptReport {
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: 12px 0;
+}
+.scriptReport > div,
+.runtime {
+  border-top: var(--border);
+  padding: 12px 0;
+}
+.scriptReport pre {
+  white-space: pre-wrap;
+}
+.runtime {
+  margin-top: 24px;
+  font-size: 12px;
+}
+.runtime code {
+  overflow-wrap: anywhere;
+}
+.scriptTools {
+  font-size: 12px;
+}

@@ -12,5 +12,5 @@
     "allowJs": true,
     "noUncheckedSideEffectImports": false
   },
-  "include": ["*.ts", "web/*.tsx"]
+  "include": ["*.ts", "web/*.tsx", "web/script-worker.ts"]
 }

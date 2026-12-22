@@ -1,0 +1,147 @@
+import { z } from 'zod';
+import { methods, type Data } from '../model.ts';
+import type { Result } from './editor.tsx';
+
+const output = z.object({
+  results: z
+    .array(z.object({ name: z.string(), passed: z.boolean(), error: z.string().optional() }))
+    .max(200),
+  logs: z.array(z.string()).max(50),
+  changes: z.object({
+    url: z.string().optional(),
+    method: z.enum(methods).optional(),
+    body: z.string().optional(),
+    mode: z.enum(['text', 'json']).optional(),
+    headers: z.record(z.string(), z.string().nullable()).optional(),
+  }),
+  edits: z
+    .array(z.object({ name: z.string().trim().min(1).max(255), value: z.unknown().optional() }))
+    .max(200),
+});
+export type Report = { results: z.infer<typeof output>['results']; logs: string[]; errors: string[] };
+export type Runtime = Map<string, unknown>;
+export function runtimeRows(vars: Runtime) {
+  return Array.from(vars, ([name, v]) => ({
+    name,
+    value: typeof v === 'string' ? v : JSON.stringify(v),
+    enabled: true,
+  }));
+}
+function dictionary(rows: Data['vars']) {
+  const vars = new Map<string, string>();
+  for (const r of rows)
+    if (r.enabled && r.name.trim()) {
+      if (r.secret || r.stored) vars.delete(r.name.trim());
+      else vars.set(r.name.trim(), r.value);
+    }
+  return Object.fromEntries(vars);
+}
+async function run(input: unknown, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const worker = new Worker('/script-worker.js', { type: 'module' });
+  let timer: number;
+  let stop: () => void;
+  try {
+    return await new Promise<z.infer<typeof output>>((resolve, reject) => {
+      stop = () => reject(Error('已取消'));
+      signal.addEventListener('abort', stop, { once: true });
+      timer = window.setTimeout(() => reject(Error('脚本超时')), 5000);
+      worker.onerror = () => reject(Error('脚本引擎加载失败'));
+      worker.onmessage = ({ data }) => {
+        if (data?.error !== undefined) return reject(Error(String(data.error)));
+        const parsed = output.safeParse(data);
+        if (!parsed.success) return reject(Error('脚本输出无效，请检查请求参数及变量'));
+        resolve(parsed.data);
+      };
+      worker.postMessage(input);
+    });
+  } finally {
+    clearTimeout(timer!);
+    signal.removeEventListener('abort', stop!);
+    worker.terminate();
+  }
+}
+
+export class ScriptRun {
+  data: Data;
+  vars: Runtime;
+  report: Report = { results: [], logs: [], errors: [] };
+  layers: Data['vars'][];
+  environment: Data['vars'];
+  signal: AbortSignal;
+  constructor(
+    data: Data,
+    layers: Data['vars'][],
+    environment: Data['vars'],
+    runtime: Runtime,
+    signal: AbortSignal,
+  ) {
+    this.data = data;
+    this.layers = layers;
+    this.environment = environment;
+    this.vars = new Map(runtime);
+    this.signal = signal;
+  }
+  async phase(stage: 'preRequest' | 'postResponse' | 'tests', response?: Result) {
+    const d = this.data;
+    const source = d[stage];
+    if (!source?.trim()) return;
+    try {
+      const out = await run(
+        {
+          source,
+          response: response && {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+            duration: response.duration,
+            body: response.body,
+          },
+          request: {
+            url: d.url,
+            method: d.method,
+            body: d.body,
+            vars: dictionary(d.vars),
+            headers: Object.fromEntries(
+              d.headers.filter((h) => h.enabled).map((h) => [h.name.toLowerCase(), h.value]),
+            ),
+          },
+          variables: dictionary([...this.layers.flat(), ...d.vars]),
+          environment: dictionary(this.environment),
+          globals: dictionary(this.layers[0]),
+          runtime: Object.fromEntries(this.vars),
+        },
+        this.signal,
+      );
+      const next = new Map(this.vars);
+      for (const { name, value } of out.edits) {
+        if (value === undefined) next.delete(name);
+        else next.set(name, value);
+      }
+      if (next.size > 200 || JSON.stringify([...next]).length > 131072)
+        throw Error('运行时变量超过 200 项或 128K 字符');
+      this.vars = next;
+      this.report.results.push(...out.results);
+      this.report.logs.push(...out.logs.map((line) => stage + ' · ' + line));
+      if (stage === 'preRequest') {
+        const { headers = {}, ...changes } = out.changes;
+        const rows = d.headers.filter((h) => !Object.hasOwn(headers, h.name.toLowerCase()));
+        for (const [name, value] of Object.entries(headers))
+          if (value !== null) rows.push({ name, value, enabled: true });
+        const overrideAuth = Object.hasOwn(headers, 'authorization') && ['basic', 'bearer'].includes(d.auth);
+        this.data = { ...d, ...changes, headers: rows, auth: overrideAuth ? 'none' : d.auth };
+      }
+    } catch (e) {
+      const message = stage + ' · ' + (e as Error).message;
+      if (stage === 'preRequest') throw Error(message + '（未发送）');
+      this.report.errors.push(message);
+    }
+  }
+  payload() {
+    // Runtime values override request variables only on the transient send payload.
+    return {
+      ...this.data,
+      vars: [...this.data.vars.filter((v) => !this.vars.has(v.name.trim())), ...runtimeRows(this.vars)],
+    };
+  }
+}

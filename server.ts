@@ -57,7 +57,9 @@ app.use((req, res, next) => {
     .set('Cache-Control', 'no-store')
     .set(
       'Content-Security-Policy',
-      "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+      req.path === '/script-worker.js'
+        ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
+        : "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
     );
   next();
 });
@@ -238,6 +240,8 @@ app.post('/api/send', async (req, res) => {
   const layers = layersFor(list, request, v.environmentId, (await globals(res.locals.workspaceId)).vars);
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
+  if (stored && (request.data.preRequest || request.data.postResponse || request.data.tests))
+    throw new Problem('含脚本的请求目前仅支持 Web 执行');
   const config = prepare(
     stored ? request.data : { ...v.data, vars: mergeSecrets(v.data.vars, request.data.vars) },
     layers,

@@ -64,6 +64,39 @@ npm start
 
 草稿和编辑前快照在本地加密，密钥也保存在同一浏览器中。同源脚本和共用浏览器配置的用户仍可读取内容。导出的 JSON 是明文，可能含凭据。更换站点地址、浏览器或设备不会同步草稿，清除站点数据会删除草稿。
 
+## 请求脚本和测试
+
+在 Web 请求编辑器打开 **Script → Pre Request / Post Response** 或 **Tests**。支持 JavaScript 高亮、折叠、API 补全、Ctrl+Space 和插入示例。首次发送或脚本修改后需要确认信任。脚本随 Ctrl+S 保存到请求配置，共享工作区可读，请勿将凭据硬编码进脚本。
+
+例如在登录请求的 Post Response 提取 Token，按实际响应结构调整字段。
+
+```js
+const token = res.getBody()?.data?.token;
+if (!token) throw Error("缺少登录凭据");
+bru.setVar("token", token);
+```
+
+在同一集合、同一环境下，下一个请求的 Auth 选 Bearer 并填入 `{{token}}`。Pre Request 可以动态设置请求头和正文。
+
+```js
+bru.setVar("timestamp", Date.now());
+req.setHeader("X-Time", String(bru.getVar("timestamp")));
+```
+
+在 Tests 中使用 Chai 断言。发送后在右侧「测试结果」查看本次通过、失败及 console 日志。前置脚本抛出异常会停止发送，后置脚本异常仍保留 HTTP 响应。单条 test 的断言失败会记录为失败并继续下一条。
+
+```js
+test("HTTP 200", () => expect(res.getStatus()).to.equal(200));
+test("业务成功", () => expect(res.getBody().code).to.equal(0));
+test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000));
+```
+
+- `bru.getVar/setVar/deleteVar/getAllVars/interpolate` 操作或读取变量。可读普通环境变量、全局变量和请求变量（getEnvVar/getGlobalEnvVar/getRequestVar），不提供已加密变量明文。setEnvVar 和 deleteEnvVar 仅操作运行时覆盖值。运行时优先级最高，删除后恢复下层值。
+- `req` 提供 getUrl/setUrl、getMethod/setMethod、getHeader/getHeaders/setHeader/deleteHeader、getBody/setBody。修改只影响本次发送。读取的是编辑器配置，不含代理自动添加的 Cookie 和认证头。正文接口面向文本和 JSON。
+- `res` 在 Post Response 和 Tests 可用，提供 getBody、getHeader/getHeaders、getStatus、getStatusText、getResponseTime。各阶段使用独立 QuickJS 实例，通过 bru.setVar 传递 JSON 可序列化数据。
+- **Vars** 可查看变量名和清空运行时变量。变量按标签页、工作区、集合和环境隔离，随请求交给代理解析，不写共享环境。刷新页面或切换工作区会清空。运行时最多 200 项，序列化总长最多 128K 字符。测试和日志仅保留在当前页面，日志或失败信息中可能包含敏感数据。
+- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本，不支持 require、异步请求、集合和文件夹脚本。MCP 暂不执行带脚本的请求。
+
 ## 编辑与导入
 
 - JSON 请求体和 100000 字符以内的 JSON 对象、数组响应使用 CodeMirror。点击行号旁的三角形折叠，或使用“全部折叠”和“全部展开”。较大响应按原文展示。
@@ -84,7 +117,7 @@ npm start
 
 - 直接启动默认仅允许本机访问 Web。远程部署设置 BRUNO_WEB_ORIGIN、BRUNO_WEB_PASSWORD 和 BRUNO_MCP_HOST=0.0.0.0。Web 密码也保护本机入口，不支持分用户隔离。/mcp 可单独开放给远程客户端。未标记为敏感的配置可被连接此服务的浏览器读取。仅用于受信任的本地环境，请勿写入生产密钥或直接开放公网。
 - 请求从 Node.js 主机发出。内网、本机等非公网目标默认禁止。按需在 .env.local 设置 ALLOWED_ORIGINS，例如 `ALLOWED_ORIGINS=http://127.0.0.1:8080,https://dev.example.test`，使用精确的协议、主机、非默认端口，不带末尾斜杠或路径。
-- 支持 HTTP(S) 文本和 JSON，域名优先使用 IPv4（当前只查询 A 记录）。不自动跟随重定向。请求配置上限 1 MB，响应上限 5 MB，超时 30 秒。暂不支持脚本、二进制响应下载、gRPC 和 WebSocket。
+- 支持 HTTP(S) 文本和 JSON，域名优先使用 IPv4（当前只查询 A 记录）。不自动跟随重定向。请求配置上限 1 MB，响应上限 5 MB，超时 30 秒。暂不支持二进制响应下载、gRPC 和 WebSocket。
 
 ## 验证
 
