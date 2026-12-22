@@ -94,7 +94,7 @@ description: 通过 Bruno Web MCP，把项目路由、OpenAPI、接口文档、c
 
 ## 自动化执行与报告
 
-确认用户要求实际执行且目标、环境和副作用已获授权后再运行。在授权的工作区和环境内显式传 workspaceId 和 environmentId。只做创建或设计时不运行。执行脚本和示例需服务端 BRUNO_MCP_SCOPES 指定工作区、集合和环境，并限制 BRUNO_MCP_ORIGIN。权限不足时说明缺项，不绕过。只执行可信集合，检查脚本是否会改变目标、身份或产生写入。
+确认用户要求实际执行且目标、环境和副作用已获授权后再运行。在授权的工作区和环境内显式传 workspaceId 和 environmentId。只做创建或设计时不运行。执行脚本和示例需要服务端通过 BRUNO_MCP_EXECUTE=1 和 BRUNO_MCP_WORKSPACES 授权工作区，或通过 BRUNO_MCP_SCOPES 授权指定集合和环境。两种方式均受 BRUNO_MCP_ORIGIN 限制。权限不足时说明缺项，不绕过。只执行可信集合，检查脚本是否会改变目标、身份或产生写入。
 
 1. 用 bruno_get 读取目标节点当前版本。单个请求用 bruno_run_request，传 requestId、version，可附 exampleId。全部示例用 bruno_run_examples。目录用 bruno_run_folder 或 bruno_run_collection，传 folderId 或 collectionId 及该节点 version。默认有示例则运行所有示例，没有则运行请求本身。allExamples=false 可选基础请求。按数据依赖顺序执行，忽略项会跳过。默认失败即停，独立测试要收集全部失败时传 stopOnFailure=false。
 2. 汇报 runId、total、passed、failed、skipped，并区分 HTTP 成功和断言通过。用 bruno_list_test_runs 找近期报告，bruno_get_test_report({workspaceId,runId}) 查详情。failures 中有节点 ID、阶段、示例标记和脚本内断言序号。不会返回原始响应或断言值，不猜测未显示的数据。若工具超时或返回 warning，先查报告、历史和实际业务状态。

@@ -26,8 +26,19 @@ export function createBrunoMcp(port: number) {
   if ([...scopes].some((v) => !/^\d+:\d+:\d+$/.test(v)))
     throw Error('BRUNO_MCP_SCOPES 格式为 workspaceId:collectionId:environmentId');
   const readCode = process.env.BRUNO_MCP_READ_CODE === '1';
-  const origin = runs.size || scopes.size ? new URL(process.env.BRUNO_MCP_ORIGIN ?? '').origin : undefined;
-  if (origin && (!/^https?:/.test(origin) || origin !== process.env.BRUNO_MCP_ORIGIN))
+  const workspaces = new Set<number>();
+  if (process.env.BRUNO_MCP_EXECUTE === '1') {
+    for (const value of (process.env.BRUNO_MCP_WORKSPACES ?? '').split(',')) {
+      if (!/^[1-9][0-9]*$/.test(value.trim()) || !Number.isSafeInteger(Number(value)))
+        throw Error('BRUNO_MCP_EXECUTE=1 需要 BRUNO_MCP_WORKSPACES 指定工作区 ID，多个用英文逗号分隔');
+      workspaces.add(Number(value));
+    }
+  }
+  const grants = { workspaces, scopes, runs };
+  const enabled = runs.size || scopes.size || workspaces.size;
+  const origin = enabled ? process.env.BRUNO_MCP_ORIGIN : undefined;
+  if (enabled && !origin) throw Error('开启 MCP 执行需要配置 BRUNO_MCP_ORIGIN');
+  if (origin && (!/^https?:/.test(origin) || !URL.canParse(origin) || origin !== new URL(origin).origin))
     throw Error('BRUNO_MCP_ORIGIN 必须是精确的 HTTP(S) 来源，不含路径或末尾斜杠');
   const server = new McpServer({ name: 'bruno-web', version: '1.0.0' });
 
@@ -486,7 +497,7 @@ export function createBrunoMcp(port: number) {
         annotations,
         inputSchema: { ...runKey, requestId: id, exampleId: z.uuid().optional() },
       },
-      async (v, { signal }) => result(() => suite(api, v, signal, scopes, runs, origin)),
+      async (v, { signal }) => result(() => suite(api, v, signal, grants, origin)),
     );
     server.registerTool(
       'bruno_run_examples',
@@ -496,7 +507,7 @@ export function createBrunoMcp(port: number) {
         inputSchema: { ...runKey, requestId: id },
       },
       async (v, { signal }) =>
-        result(() => suite(api, { ...v, allExamples: true }, signal, scopes, runs, origin)),
+        result(() => suite(api, { ...v, allExamples: true }, signal, grants, origin)),
     );
     server.registerTool(
       'bruno_run_folder',
@@ -505,7 +516,7 @@ export function createBrunoMcp(port: number) {
         annotations,
         inputSchema: { ...runKey, folderId: id, allExamples },
       },
-      async (v, { signal }) => result(() => suite(api, v, signal, scopes, runs, origin)),
+      async (v, { signal }) => result(() => suite(api, v, signal, grants, origin)),
     );
     server.registerTool(
       'bruno_run_collection',
@@ -514,7 +525,7 @@ export function createBrunoMcp(port: number) {
         annotations,
         inputSchema: { ...runKey, collectionId: id, allExamples },
       },
-      async (v, { signal }) => result(() => suite(api, v, signal, scopes, runs, origin)),
+      async (v, { signal }) => result(() => suite(api, v, signal, grants, origin)),
     );
     server.registerTool(
       'bruno_rerun_failed',
@@ -524,7 +535,7 @@ export function createBrunoMcp(port: number) {
         inputSchema: { ...reportKey, stopOnFailure: z.boolean().default(true) },
       },
       async (v, { signal }) =>
-        result(() => suite(api, { ...v, environmentId: 0 }, signal, scopes, runs, origin)),
+        result(() => suite(api, { ...v, environmentId: 0 }, signal, grants, origin)),
     );
   }
   if (runs.size) {

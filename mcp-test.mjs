@@ -493,7 +493,24 @@ async function testRemoteScope(access, args, collectionId) {
     process.env.BRUNO_MCP_SCOPES = '1:' + (collectionId + 1) + ':0';
     const denied = await client.callTool({ name: 'bruno_run_examples', arguments: args });
     assert.ok(denied.isError);
-    console.log('PASS: scoped remote HTTP MCP run and collection denial');
+    delete process.env.BRUNO_MCP_SCOPES;
+    process.env.BRUNO_MCP_WORKSPACES = '2, 1';
+    assert.equal((await client.listTools()).tools.length, 7);
+    process.env.BRUNO_MCP_EXECUTE = '1';
+    process.env.BRUNO_MCP_WRITE = '1';
+    assert.equal((await client.listTools()).tools.length, 22);
+    const run = () => client.callTool({ name: 'bruno_run_examples', arguments: args });
+    assert.equal(JSON.parse((await run()).content[0].text).passed, 2);
+    process.env.BRUNO_MCP_WORKSPACES = '2';
+    assert.ok((await run()).isError);
+    for (const invalid of ['', '*', '1,0', '1,', '-1', '1.5']) {
+      process.env.BRUNO_MCP_WORKSPACES = invalid;
+      assert.throws(() => mountMcp(express(), 3197, []), /BRUNO_MCP_WORKSPACES/);
+    }
+    process.env.BRUNO_MCP_WORKSPACES = '1';
+    delete process.env.BRUNO_MCP_ORIGIN;
+    assert.throws(() => mountMcp(express(), 3197, []), /BRUNO_MCP_ORIGIN/);
+    console.log('PASS: remote collection and workspace authorization, denial, config and discovery');
   } finally {
     process.env = saved;
     await client.close();

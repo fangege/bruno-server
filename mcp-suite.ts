@@ -66,8 +66,7 @@ export async function suite(
   api: Api,
   opts: Options,
   signal: AbortSignal,
-  scopes: Set<string>,
-  runs: Set<string>,
+  grants: { workspaces: Set<number>; scopes: Set<string>; runs: Set<string> },
   origin: string,
 ) {
   const ws = opts.workspaceId;
@@ -125,7 +124,7 @@ export async function suite(
   const environment = envId ? find(envId) : undefined;
   if (environment && (environment.kind !== 'environment' || environment.parent_id !== collectionId))
     throw new ToolError('环境不属于目标集合');
-  const scoped = scopes.has([ws, collectionId, envId].join(':'));
+  const scoped = grants.workspaces.has(ws) || grants.scopes.has([ws, collectionId, envId].join(':'));
   // Validate every step before sending any request.
   for (const { node, example } of steps) {
     const parents = parentsFor(list, node.parent_id);
@@ -133,7 +132,7 @@ export async function suite(
       throw new ToolError('包含跨集合或已忽略的请求');
     if (
       !scoped &&
-      (example || [...parents, node].some(hasScripts) || !runs.has([node.id, node.version, envId].join(':')))
+      (example || [...parents, node].some(hasScripts) || !grants.runs.has([node.id, node.version, envId].join(':')))
     )
       throw new ToolError('集合、环境、脚本或示例未获执行授权，本批次未发送');
   }
