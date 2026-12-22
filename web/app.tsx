@@ -1,3 +1,4 @@
+import { NodeMenu, GroupDialog, shortcuts, type Command, type Menu } from './node-menu.tsx';
 import { ScriptRun, runtimeRows, type Runtime } from './scripts.ts';
 import { useDrafts, type Draft } from './drafts.ts';
 import { DraftPanel } from './draft-panel.tsx';
@@ -65,6 +66,8 @@ const labels = {
   environment: '环境',
 };
 type Modal = {
+  clone?: Item;
+  renameOnly?: boolean;
   scripts?: boolean;
   recoverId?: number;
   copy?: Data;
@@ -125,6 +128,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [result, receive] = useState<Record<number, { response?: Result; error?: string }>>({});
   const [busy, mark] = useState<Record<number, AbortController>>({});
   const [history, showHistory] = useState<HistoryEntry[] | null>(null);
+  const [menu, setMenu] = useState<Menu>();
+  const [clipboard, setClipboard] = useState<Item>();
+  const [groupView, setGroupView] = useState<{ root: Item; info: boolean }>();
   const [modal, edit] = useState<Modal | null>(null);
   const [name, rename] = useState('');
   const [groupData, setGroupData] = useState<Data>(empty);
@@ -266,6 +272,51 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     setVars(source.vars.filter((r) => !r.stored));
     if (source.vars.some((r) => r.stored)) notify('副本不会复制已加密的请求变量，请重新填写');
   }
+  async function command(node: Item, cmd: Command) {
+    setMenu(undefined);
+    if (pending) return;
+    if (cmd === 'request' || cmd === 'folder' || cmd === 'environment') return start(cmd, node.id);
+    if (cmd === 'settings' || cmd === 'script')
+      return start(node.kind, node.parent_id, node, cmd === 'script');
+    if (cmd === 'info' || cmd === 'run') return setGroupView({ root: node, info: cmd === 'info' });
+    if (cmd === 'delete') return remove(node);
+    if (cmd === 'copy') {
+      setClipboard(node);
+      return notify('已复制「' + node.name + '」，可在本工作区粘贴');
+    }
+    if (cmd === 'rename') {
+      rename(node.name);
+      edit({ kind: node.kind, parent_id: node.parent_id, item: node, renameOnly: true });
+      return;
+    }
+    if (cmd === 'ignore') {
+      setPending(true);
+      try {
+        const v = await api<Partial<Item>>('nodes/' + node.id, 'PUT', {
+          ...node,
+          data: { ...node.data, ignored: !node.data.ignored },
+        });
+        setItems((prev) => prev.map((n) => (n.id === node.id ? { ...n, ...v } : n)));
+        notify(node.data.ignored ? '已取消忽略' : '批量运行将跳过此目录及子项');
+      } catch (e) {
+        message(e);
+      } finally {
+        setPending(false);
+      }
+      return;
+    }
+    const source = cmd === 'clone' ? node : clipboard;
+    if (!source) return notify('请先复制集合或文件夹');
+    const parent_id = cmd === 'clone' ? node.parent_id : source.kind === 'collection' ? null : node.id;
+    let candidate = source.name;
+    let index = 0;
+    while (items.some((n) => n.kind === source.kind && n.parent_id === parent_id && n.name === candidate)) {
+      index++;
+      candidate = source.name.slice(0, 240) + ' 副本' + (index === 1 ? '' : ' ' + index);
+    }
+    rename(candidate);
+    edit({ kind: source.kind, parent_id, clone: source });
+  }
   function start(kind: Item['kind'], parent_id: number | null = null, item?: Item, scripts = false) {
     setGroupData(item?.data ?? empty);
     edit({ kind, parent_id, item, scripts });
@@ -276,6 +327,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     if (modal) {
       dialog.current?.showModal();
       dialog.current?.querySelector('input')?.focus();
+      if (modal.clone || modal.renameOnly) dialog.current?.querySelector('input')?.select();
     }
   }, [modal]);
   async function submit() {
@@ -283,6 +335,21 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     const { kind, parent_id, item } = modal;
     setPending(true);
     try {
+      if (modal.clone) {
+        const cloned = await api<{ id: number }>('clone', 'POST', {
+          id: modal.clone.id,
+          version: modal.clone.version,
+          name,
+          parent_id,
+        });
+        edit(null);
+        const list = await latest();
+        fold([]);
+        search('');
+        focusGroup(cloned.id);
+        notify('已创建「' + (list.find((n) => n.id === cloned.id)?.name ?? name) + '」');
+        return;
+      }
       if (kind === 'global') {
         setGlobals(await api<typeof globals>('globals', 'PUT', { version: globals.version, vars }));
         edit(null);
@@ -294,6 +361,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         parent_id,
         data: { ...(isGroup ? groupData : modal.copy || item?.data || empty), vars },
       };
+      if (modal.renameOnly && item) body.data = item.data;
       if (item) {
         const v = await api<Partial<Item>>('nodes/' + item.id, 'PUT', { ...body, version: item.version });
         setItems((list) => list.map((n) => (n.id === item.id ? { ...n, ...v } : n)));
@@ -519,6 +587,12 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         return (
           <div key={n.id}>
             <div
+              onContextMenu={(e) => {
+                if (!req) {
+                  e.preventDefault();
+                  setMenu({ node: n, x: e.clientX, y: e.clientY });
+                }
+              }}
               draggable={!filter}
               onDragStart={(e) => {
                 e.dataTransfer.setData('text/plain', String(n.id));
@@ -543,6 +617,20 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             >
               <button
                 className="node"
+                onKeyDown={(e) => {
+                  if (req) return;
+                  if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+                    e.preventDefault();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setMenu({ node: n, x: rect.left, y: rect.bottom });
+                    return;
+                  }
+                  const cmd = shortcuts[e.key.toLowerCase()];
+                  if (cmd && (e.ctrlKey || e.metaKey)) {
+                    e.preventDefault();
+                    command(n, cmd);
+                  }
+                }}
                 title={n.name}
                 onClick={() => {
                   if (req) open(n.id);
@@ -560,7 +648,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 ) : (
                   <IconChevronRight />
                 )}
-                <span>{n.name}</span>
+                <span style={n.data.ignored ? { opacity: 0.6, textDecoration: 'line-through' } : undefined}>
+                  {n.name}
+                </span>
                 {drafts[n.id] && <small className="accent">●</small>}
               </button>
               <div className="actions">
@@ -582,7 +672,15 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                     )}
                   </>
                 )}
-                <button title="编辑或删除" onClick={() => start(n.kind, parent, n)}>
+                <button
+                  title={req ? '编辑或删除' : '更多操作'}
+                  aria-haspopup={req ? undefined : 'menu'}
+                  onClick={(e) => {
+                    if (req) return start(n.kind, parent, n);
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setMenu({ node: n, x: rect.left, y: rect.bottom });
+                  }}
+                >
                   <IconDots />
                 </button>
               </div>
@@ -668,6 +766,19 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             {darkMode ? <IconSun /> : <IconMoon />}
           </button>
         </header>
+        {menu && (
+          <NodeMenu menu={menu} clipboard={clipboard} close={() => setMenu(undefined)} action={command} />
+        )}
+        {groupView && (
+          <GroupDialog
+            {...groupView}
+            globals={globals.vars}
+            environment={envs[ancestor(groupView.root)?.id ?? 0] ?? 0}
+            items={items}
+            api={api}
+            close={() => setGroupView(undefined)}
+          />
+        )}
         <main className="bar">
           {!collapsed && (
             <aside>
@@ -688,6 +799,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 >
                   {history ? <IconCube /> : <IconHistory />}
                 </button>
+                {clipboard?.kind === 'collection' && (
+                  <button onClick={() => command(clipboard, 'paste')}>粘贴集合</button>
+                )}
                 <button title="新建集合" onClick={() => start('collection')}>
                   <IconPlus />
                 </button>
@@ -946,7 +1060,15 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             >
               <div className="bar">
                 <h3>
-                  {modal.copy ? '另存为' : modal.item || modal.kind === 'global' ? '编辑' : '新建'}
+                  {modal.clone
+                    ? '克隆'
+                    : modal.renameOnly
+                      ? '重命名'
+                      : modal.copy
+                        ? '另存为'
+                        : modal.item || modal.kind === 'global'
+                          ? '编辑'
+                          : '新建'}
                   {labels[modal.kind]}
                 </h3>
                 <i />
@@ -985,7 +1107,13 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   />
                 </>
               )}
-              {isGroup ? (
+              {modal.clone ? (
+                <p>
+                  复制「{modal.clone.name}
+                  」的最新已保存内容和全部子项，包括脚本和加密变量，不含历史和本地草稿。目标为{' '}
+                  {modal.parent_id ? pathFor(find(modal.parent_id)!) : '当前工作区'}。
+                </p>
+              ) : modal.renameOnly ? null : isGroup ? (
                 <Layers.Provider
                   value={[globals.vars, ...parentsFor(items, modal.parent_id).map((n) => n.data.vars), vars]}
                 >
@@ -1017,7 +1145,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                     复制请求
                   </button>
                 )}
-                {modal.item && (
+                {modal.item && !modal.renameOnly && (
                   <button
                     disabled={pending}
                     type="button"

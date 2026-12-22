@@ -159,6 +159,46 @@ app.get('/api/history', async (_, res) => {
 app.post('/api/batch', async (req, res) =>
   res.json(await applyBatch(pool, req.body, res.locals.workspaceId)),
 );
+app.post('/api/clone', async (req, res) => {
+  const input = z
+    .object({ id, version: id, parent_id: id.nullable(), name: save.shape.name })
+    .parse(req.body);
+  const workspace = res.locals.workspaceId;
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [list] = await conn.query<(RowDataPacket & Item)[]>(
+      'SELECT id,parent_id,kind,name,version FROM bruno_nodes LEFT JOIN bruno_order ON node_id=id WHERE workspace_id=? ORDER BY position_index IS NULL,position_index,id FOR UPDATE',
+      [workspace],
+    );
+    const source = list.find((n) => n.id === input.id);
+    if (!source || source.version !== input.version) throw new BatchConflict('复制来源已更新，请刷新重试');
+    if (source.kind === 'environment') throw new Problem('请选择集合、文件夹或请求');
+    if (list.some((n) => n.parent_id === input.parent_id && n.kind === source.kind && n.name === input.name))
+      throw new Problem('目标目录存在同名节点');
+    const originals = list.slice();
+    async function copy(node: Item, parent_id: number | null, name: string) {
+      checkParent({ kind: node.kind, parent_id }, list);
+      // Copy encrypted data inside MySQL. Never expose secrets to the clipboard.
+      const [r] = await conn.execute<ResultSetHeader>(
+        'INSERT INTO bruno_nodes (workspace_id,parent_id,kind,name,data) SELECT workspace_id,?,kind,?,data FROM bruno_nodes WHERE workspace_id=? AND id=?',
+        [parent_id, name, workspace, node.id],
+      );
+      list.push({ ...node, id: r.insertId, parent_id, name } as RowDataPacket & Item);
+      for (const child of originals)
+        if (child.parent_id === node.id) await copy(child, r.insertId, child.name);
+      return r.insertId;
+    }
+    const newId = await copy(source, input.parent_id, input.name);
+    await conn.commit();
+    res.status(201).json({ id: newId });
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+});
 app.post('/api/nodes', async (req, res) => {
   const v = create.parse(req.body);
   checkParent(v, await nodes(res.locals.workspaceId));

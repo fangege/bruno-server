@@ -18,6 +18,7 @@ export const data = z.object({
   headers: rows,
   vars: rows,
   body: z.string(),
+  ignored: z.boolean().optional(),
   preRequest: z.string().max(65536).default(''),
   postResponse: z.string().max(65536).default(''),
   tests: z.string().max(65536).default(''),

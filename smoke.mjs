@@ -1,3 +1,4 @@
+import { testMenu } from './menu-test.mjs';
 import { testScripts } from './script-test.mjs';
 import { testDrafts } from './draft-test.mjs';
 import { empty } from './model.ts';
@@ -385,6 +386,7 @@ try {
   await button('导入为新集合').click();
   await title(importedName).waitFor();
   console.log('PASS: folding, reordering, file bytes, cookies, secret masking and send, cURL and Postman');
+  await testMenu(browser, root, rootNode, target);
   await testScripts(browser, root, rootNode, target);
   await testDrafts(browser, root, rootNode, target);
   await testReplicas(dup.id);

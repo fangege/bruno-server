@@ -1010,3 +1010,69 @@ dialog.inherited {
 .scriptReport small {
   overflow-wrap: anywhere;
 }
+
+.nodeMenu {
+  position: fixed;
+  z-index: 50;
+  width: min(252px, 95vw);
+  max-height: calc(100dvh - 14px);
+  overflow: auto;
+  border: var(--border);
+  background: var(--bg);
+  box-shadow: 0 10px 34px #0005;
+  border-radius: 9px;
+  padding: 6px;
+}
+.nodeMenu button {
+  width: 100%;
+  height: 34px;
+  gap: 12px;
+  justify-content: flex-start;
+  padding: 0 11px;
+}
+.nodeMenu button:focus-visible {
+  background: var(--hover);
+  outline: 1px solid var(--accent);
+  outline-offset: -2px;
+}
+.nodeMenu svg,
+.nodeMenu small {
+  color: var(--muted);
+}
+.nodeMenu button.bad svg {
+  color: inherit;
+}
+.nodeMenu hr {
+  margin: 5px;
+  border: 0;
+  border-top: var(--border);
+}
+dialog.groupRun {
+  width: min(730px, 94vw);
+  overflow-wrap: anywhere;
+}
+.groupRun select {
+  width: auto;
+  max-width: 45%;
+}
+.groupRun .controls {
+  flex-wrap: wrap;
+}
+.runList {
+  max-height: 50dvh;
+  overflow: auto;
+  margin-top: 14px;
+}
+.runList > div {
+  padding: 10px 6px;
+  border-top: var(--border);
+}
+.runList b {
+  white-space: nowrap;
+}
+.runList pre {
+  font-size: 12px;
+  white-space: pre-wrap;
+  margin: 6px 0;
+  color: var(--muted);
+}
