@@ -129,6 +129,19 @@ try {
   );
   await address.fill('{{baseUrl}}/orders');
   assert.equal(await address.getAttribute('title'), target + '/orders');
+  async function checkVariableDialog(token, expected = 'baseUrl') {
+    const box = await token.boundingBox();
+    await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+    const dialog = page.locator('dialog[open]');
+    await dialog.getByText('编辑环境', { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await dialog.getByPlaceholder('名称').inputValue(), 'Local');
+    const focused = dialog.locator('.varPairs [data-var-row]:focus-within');
+    assert.equal(await focused.getByPlaceholder('Name').inputValue(), expected);
+    assert.equal(await focused.locator('[data-var-value]:focus').inputValue(), expected === 'baseUrl' ? target : '');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+  }
+  await checkVariableDialog(resolved);
   async function checkPair() {
     for (const [index, placeholder] of ['Name', 'Value'].entries()) {
       const field = input(placeholder).first();
@@ -138,14 +151,37 @@ try {
       assert.equal(await field.inputValue(), '{{baseUrl}}');
     }
     assert.equal(await page.locator('.pairs mark.resolved').count(), 2);
+    await checkVariableDialog(page.locator('.pairs mark.resolved').last());
     await input('Value').first().fill('{{doesNotExist}}');
     await page.locator('.pairs mark.unresolved').waitFor();
+    await checkVariableDialog(page.locator('.pairs mark.unresolved'), 'doesNotExist');
     await title('删除行').first().click();
   }
   const tab = (name) => page.locator('section').first().locator('.nav button').filter({ hasText: name });
   await checkPair();
   await tab('Headers').click();
   await checkPair();
+  const headerValue = input('Value').first();
+  await headerValue.fill('Bearer {{GyUid}}');
+  const uid = page.locator('.pairs mark.unresolved');
+  const point = await uid.boundingBox();
+  await page.mouse.dblclick(point.x + point.width / 2, point.y + point.height / 2);
+  const envDialog = page.locator('dialog[open]');
+  await envDialog.locator('[data-var-value]:focus').fill('demo-user');
+  await envDialog.getByRole('button', { name: '保存', exact: true }).click();
+  await envDialog.waitFor({ state: 'detached' });
+  assert.equal(await headerValue.inputValue(), 'Bearer {{GyUid}}');
+  assert.equal(await headerValue.getAttribute('title'), 'Bearer demo-user');
+  await title('删除行').first().click();
+  await tab('Vars').click();
+  await input('Name').first().fill('baseUrl');
+  await input('Value').first().fill('request-override');
+  await tab('Headers').click();
+  const urlToken = await resolved.boundingBox();
+  await page.mouse.dblclick(urlToken.x + urlToken.width / 2, urlToken.y + urlToken.height / 2);
+  assert.equal(await page.locator('.inside [data-var-value]:focus').inputValue(), 'request-override');
+  await title('删除行').first().click();
+  console.log('PASS: double-click environment variable, save, refresh preview and resolve request override');
   await tab('Body').click();
   const format = page.getByLabel('Body format');
   for (const mode of ['form', 'multipart']) {
@@ -174,6 +210,7 @@ try {
     await bodyEditor.locator('.cm-variableToken.unresolved').waitFor();
     await page.getByLabel('环境', { exact: true }).selectOption({ label: 'Local' });
     await bodyEditor.locator('.cm-variableToken.resolved').waitFor();
+    await checkVariableDialog(bodyEditor.locator('.cm-variableToken.resolved').first());
     if (process.env.BRUNO_LAYOUT_TEST === '1')
       await page.locator('.inside').screenshot({ path: 'node_modules/body-' + mode + '.png' });
   }

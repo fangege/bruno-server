@@ -2,6 +2,12 @@ import { createContext, useContext, useRef, useState, useEffect, useLayoutEffect
 import { createPortal } from 'react-dom';
 import { resolver } from '../variables.ts';
 import type { Data } from '../model.ts';
+export const OpenVariable = createContext<((name: string) => void) | undefined>(undefined);
+export function focusVariable(root: HTMLElement, index: number) {
+  const input = root.querySelector<HTMLInputElement>(`.varPairs [data-var-row="${index}"] [data-var-value]`);
+  input?.focus({ preventScroll: true });
+  input?.scrollIntoView({ block: 'center', inline: 'nearest' });
+}
 export const Layers = createContext<Data['vars'][]>([]);
 export function variableDisplay(layers: Data['vars'][]) {
   const masked = layers.map((rows) => rows.map((r) => (r.secret ? { ...r, value: '••••••' } : r)));
@@ -25,10 +31,12 @@ type Props = {
   placeholder: string;
   className?: string;
   secret?: boolean;
+  'data-var-value'?: boolean;
   onEnter?: () => void;
 };
 export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
   const layers = useContext(Layers);
+  const openVariable = useContext(OpenVariable);
   const [pos, setPos] = useState<number | null>(null);
   const [selected, pick] = useState(0);
   const ref = useRef<HTMLInputElement | null>(null);
@@ -128,6 +136,17 @@ export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
             {...input}
             spellCheck={false}
             onScroll={syncScroll}
+            onDoubleClick={(event) => {
+              if (!openVariable || !mirror.current) return;
+              for (const mark of mirror.current.querySelectorAll('mark')) {
+                const rect = mark.getBoundingClientRect();
+                if (event.clientX >= rect.left && event.clientX < rect.right) {
+                  const name = mark.textContent?.slice(2, -2).trim();
+                  if (name) openVariable(name);
+                  return;
+                }
+              }
+            }}
             onCompositionStart={() => setComposing(true)}
             onCompositionEnd={() => setComposing(false)}
           />

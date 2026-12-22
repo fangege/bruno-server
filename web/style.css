@@ -562,6 +562,11 @@ select.box {
 .varPairs > div {
   grid-template-columns: 28px 32% 1fr 40px 28px;
 }
+.varPairs [data-var-row]:focus-within,
+.runtime [tabindex]:focus {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: inset 3px 0 var(--accent);
+}
 .varPairs span {
   font-size: 11px;
   color: var(--muted);

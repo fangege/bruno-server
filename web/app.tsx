@@ -31,7 +31,7 @@ import { type Example, empty, type Item, type Data, type HistoryEntry } from '..
 import { ModulePaths, JsonEditor } from './json.tsx';
 import { moduleFiles, moduleVersions, layersFor, parentsFor, hasScripts } from '../variables.ts';
 import { Tools, session } from './dialogs.tsx';
-import { Layers } from './variables.tsx';
+import { Layers, focusVariable } from './variables.tsx';
 import { Editor, GroupConfig, type Attachment, Pairs, type Result } from './editor.tsx';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
@@ -68,6 +68,7 @@ const labels = {
   js: 'JS 文件',
 };
 type Modal = {
+  variableRow?: number;
   clone?: Item;
   renameOnly?: boolean;
   scripts?: boolean;
@@ -367,6 +368,30 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     rename(candidate);
     edit({ kind: source.kind, parent_id, clone: source });
   }
+  function openVariable(name: string) {
+    if (!collection) return;
+    const sources = [undefined, ...parents, ...(env ? [env] : [])];
+    for (const item of sources.reverse()) {
+      const rows = item?.data.vars ?? globals.vars;
+      const index = rows.findLastIndex((row) => row.enabled && row.name.trim() === name);
+      if (index < 0) continue;
+      rename(item?.name ?? '');
+      setGroupData(item?.data ?? empty);
+      setVars(rows);
+      edit({ kind: item?.kind ?? 'global', parent_id: item?.parent_id ?? null, item, variableRow: index });
+      return;
+    }
+    const rows = env?.data.vars ?? [];
+    const disabled = rows.findIndex((row) => row.name.trim() === name);
+    rename(env?.name ?? '');
+    setVars(disabled >= 0 ? rows : [...rows, { name, enabled: true, value: '' }]);
+    edit({
+      kind: 'environment',
+      parent_id: collection.id,
+      item: env,
+      variableRow: disabled >= 0 ? disabled : rows.length,
+    });
+  }
   function start(kind: Item['kind'], parent_id: number | null = null, item?: Item, scripts = false) {
     setGroupData(item?.data ?? empty);
     edit({ kind, parent_id, item, scripts });
@@ -376,6 +401,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   useEffect(() => {
     if (modal) {
       dialog.current?.showModal();
+      if (modal.variableRow !== undefined && dialog.current && (modal.item || modal.kind === 'global')) {
+        focusVariable(dialog.current, modal.variableRow);
+        return;
+      }
       dialog.current?.querySelector('input')?.focus();
       if (modal.clone || modal.renameOnly) dialog.current?.querySelector('input')?.select();
     }
@@ -1082,6 +1111,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 </div>
               ) : active && data ? (
                 <Editor
+                  openVariable={openVariable}
                   examples={active.data.examples ?? []}
                   selectTest={selectTest}
                   exampleId={exampleId}

@@ -105,13 +105,16 @@ import { json } from '@codemirror/lang-json';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { foldAll, unfoldAll } from '@codemirror/language';
 import { autocompletion, acceptCompletion, closeCompletion } from '@codemirror/autocomplete';
-import { Layers, variableDisplay, completionEnd } from './variables.tsx';
+import { Layers, OpenVariable, variableDisplay, completionEnd } from './variables.tsx';
 const refreshVariables = StateEffect.define<null>();
 function variableMarks(scopes: React.RefObject<ReturnType<typeof variableDisplay>>) {
   const matcher = new MatchDecorator({
     regexp: /\{\{[^{}\n]+\}\}/g,
     decoration: ([token]) =>
-      Decoration.mark({ class: 'cm-variableToken ' + scopes.current.tokenClass(token) }),
+      Decoration.mark({
+        class: 'cm-variableToken ' + scopes.current.tokenClass(token),
+        attributes: { 'data-variable': token.slice(2, -2).trim() },
+      }),
   });
   return ViewPlugin.define(
     (view) => ({
@@ -147,6 +150,7 @@ export function JsonEditor({
   const pathsRef = useRef(paths);
   pathsRef.current = paths;
   const scopes = useContext(Layers);
+  const openVariable = useContext(OpenVariable);
   const layers = useRef(scopes);
   const display = useRef(variableDisplay(scopes));
   useEffect(() => {
@@ -250,7 +254,15 @@ export function JsonEditor({
           </button>
         </div>
       )}
-      <div className="cmHost" ref={host} />
+      <div
+        className="cmHost"
+        ref={host}
+        onDoubleClick={(event) => {
+          if (!openVariable || readonly || script || !(event.target instanceof Element)) return;
+          const name = event.target.closest<HTMLElement>('.cm-variableToken')?.dataset.variable;
+          if (name) openVariable(name);
+        }}
+      />
     </div>
   );
 }

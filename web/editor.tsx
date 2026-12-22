@@ -2,7 +2,7 @@ import { CodeDialog } from './code-dialog.tsx';
 import { newSession, copyText } from './browser.ts';
 import { JsonEditor } from './json.tsx';
 export type Attachment = { name: string; file: File };
-import { Field, Layers } from './variables.tsx';
+import { Field, Layers, OpenVariable, focusVariable } from './variables.tsx';
 import { useEffect, useState, useRef } from 'react';
 import {
   IconTrash,
@@ -50,7 +50,7 @@ export function Pairs({
         <span />
       </div>
       {all.map((row, i) => (
-        <div key={i}>
+        <div key={i} data-var-row={variables ? i : undefined}>
           <span>
             {i < rows.length && (
               <input
@@ -67,6 +67,7 @@ export function Pairs({
             <Field placeholder="Name" value={row.name} onValue={(name) => patch(i, { name })} />
           )}
           <Field
+            data-var-value={variables || undefined}
             placeholder={row.stored ? '已加密 · 输入新值替换' : 'Value'}
             secret={!!row.secret}
             value={row.value}
@@ -265,7 +266,24 @@ type ExampleProps = {
   chooseExample: (id?: string) => void;
   saveExamples: (entries: Example[]) => Promise<void>;
 };
+function RequestVariables({
+  layers,
+  open,
+  children,
+}: {
+  layers: Rows[];
+  open: (name: string) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <Layers.Provider value={layers}>
+      <OpenVariable.Provider value={open}>{children}</OpenVariable.Provider>
+    </Layers.Provider>
+  );
+}
+
 export function Editor({
+  openVariable,
   selectTest,
   examples,
   exampleId,
@@ -288,6 +306,7 @@ export function Editor({
   dirty,
 }: {
   parents: Item[];
+  openVariable: (name: string) => void;
   runtime: Rows;
   clearRuntime: () => void;
   dark: boolean;
@@ -331,6 +350,19 @@ export function Editor({
   const failed = (report?.results.filter((t) => !t.passed).length ?? 0) + (report?.errors.length ?? 0);
   const [showCode, setShowCode] = useState(false);
   const [panel, pick] = useState('Params');
+  const requestPane = useRef<HTMLElement>(null);
+  function locateVariable(name: string) {
+    const live = runtime.findIndex((r) => r.name === name);
+    const index = value.vars.findLastIndex((r) => r.enabled && r.name.trim() === name);
+    if (live < 0 && index < 0) return openVariable(name);
+    pick('Vars');
+    requestAnimationFrame(() => {
+      const pane = requestPane.current;
+      if (!pane) return;
+      if (live < 0) focusVariable(pane, index);
+      else pane.querySelectorAll<HTMLElement>('.runtime [tabindex]')[live]?.focus();
+    });
+  }
 
   const [view, setView] = useState('Response');
   const [raw, setRaw] = useState(false);
@@ -348,7 +380,7 @@ export function Editor({
         : pretty(response.body)
     : '';
   return (
-    <Layers.Provider value={[...layers, value.vars, runtime]}>
+    <RequestVariables layers={[...layers, value.vars, runtime]} open={locateVariable}>
       <div className="requestBar bar">
         <div className="address bar">
           <select
@@ -447,7 +479,7 @@ export function Editor({
         />
       )}
       <div className="split">
-        <section>
+        <section ref={requestPane}>
           <div className="bar nav">
             {['Params', 'Body', 'Headers', 'Auth', 'Vars', 'Script', 'Tests'].map((p) => {
               const count =
@@ -640,7 +672,7 @@ export function Editor({
                     </div>
                     <p className="muted">仅当前标签页、集合和环境有效，刷新或切换工作区后清空。</p>
                     {runtime.map((r) => (
-                      <div className="bar" key={r.name}>
+                      <div className="bar" tabIndex={-1} key={r.name}>
                         <code>{'{{' + r.name + '}}'}</code>
                         <i />
                         ••••••
@@ -744,7 +776,7 @@ export function Editor({
           )}
         </section>
       </div>
-    </Layers.Provider>
+    </RequestVariables>
   );
 }
 
