@@ -15,6 +15,7 @@ import {
   IconMoon,
   IconPlus,
   IconFolderPlus,
+  IconStack2Filled,
   IconFolderFilled,
   IconFolderOpenFilled,
   IconChevronRight,
@@ -770,7 +771,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 ) : (
                   <>
                     {expanded ? <IconChevronDown /> : <IconChevronRight />}
-                    {expanded ? (
+                    {n.kind === 'collection' ? (
+                      <IconStack2Filled className="treeCollection" aria-hidden="true" />
+                    ) : expanded ? (
                       <IconFolderOpenFilled className="treeFolder" aria-hidden="true" />
                     ) : (
                       <IconFolderFilled className="treeFolder" aria-hidden="true" />

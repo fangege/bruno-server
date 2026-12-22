@@ -163,8 +163,14 @@ textarea {
 .treeEntry:focus-within::after {
   background: color-mix(in srgb, var(--fg) 28%, transparent);
 }
+.treeCollection {
+  color: var(--accent);
+}
 .treeFolder {
   color: color-mix(in srgb, var(--muted) 75%, #7895ad);
+}
+.treeCollection,
+.treeFolder {
   width: 17px;
   height: 17px;
   margin-right: 2px;

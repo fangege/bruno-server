@@ -100,9 +100,12 @@ try {
     getComputedStyle(el.closest('.treeEntry'), '::after').width,
   );
   assert.equal(await guide(), '1px');
+  assert.equal(await title(name).locator('.treeCollection').count(), 1);
   assert.equal(await folderButton.locator('.treeFolder').count(), 1);
+  const openIcon = await folderButton.locator('.treeFolder path').first().getAttribute('d');
   await folderButton.click();
   assert.equal(await folderButton.getAttribute('aria-expanded'), 'false');
+  assert.notEqual(await folderButton.locator('.treeFolder path').first().getAttribute('d'), openIcon);
   assert.equal(await page.locator('aside').getByTitle('Create order', { exact: true }).count(), 0);
   await folderButton.click();
   assert.equal(await folderButton.getAttribute('aria-expanded'), 'true');
