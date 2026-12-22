@@ -1,0 +1,7 @@
+[mcp_servers.bruno]
+command = "node"
+args = ["D:/code/bruno_web/bruno-server/mcp.ts"]
+
+[mcp_servers.bruno.env]
+BRUNO_PORT = "3100"
+BRUNO_MCP_WRITE = "1"

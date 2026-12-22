@@ -1,0 +1,35 @@
+{
+  "name": "bruno-server",
+  "private": true,
+  "scripts": {
+    "db:check": "node --env-file=.env.local check-db.mjs",
+    "build": "node build.mjs",
+    "start": "node build.mjs && node --env-file=.env.local server.ts",
+    "check": "tsc",
+    "mcp": "node mcp.ts",
+    "test": "node --test variables.test.mjs && node build.mjs && node smoke.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^5.3.2",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@tabler/icons-react": "^3.61.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "classnames": "^2.5.1",
+    "esbuild": "^0.28.2",
+    "express": "^5.3.0",
+    "ipaddr.js": "^2.5.0",
+    "mysql2": "^3.27.0",
+    "playwright-core": "^1.66.1",
+    "polished": "^4.3.1",
+    "prettier": "^3.10.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "styled-components": "^6.7.0",
+    "typescript": "^7.1.2",
+    "zod": "^4.6.7"
+  },
+  "type": "module"
+}
