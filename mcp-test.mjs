@@ -27,7 +27,7 @@ async function session(env, fn) {
 }
 export async function testMcp(parent, target, tree) {
   await session({}, async (call, tools) => {
-    assert.deepEqual(tools.sort(), ['bruno_get', 'bruno_history', 'bruno_list']);
+    assert.deepEqual(tools.sort(), ['bruno_get', 'bruno_history', 'bruno_list', 'bruno_list_workspaces']);
     assert.ok((await call('bruno_list', { search: parent.name })).items.some((n) => n.id === parent.id));
   });
   let request;
@@ -202,5 +202,138 @@ export async function testRemoteMcp(parent, root) {
     );
   } finally {
     await Promise.all(clients.map((c) => c.close()));
+  }
+}
+
+export async function testWorkspaces(page, root, parent, target) {
+  const name = 'ws-' + crypto.randomUUID();
+  const request = async (workspaceId, path, method = 'GET', body, status = 200) => {
+    const r = await fetch(root + '/api/' + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Workspace-Id': String(workspaceId) },
+      body: JSON.stringify(body),
+    });
+    assert.equal(r.status, status, method + ' ' + path);
+    return r.json();
+  };
+  const list = () => request(1, 'workspaces');
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  const trigger = page.getByTitle('切换工作区');
+  const input = page.getByPlaceholder('工作区名称');
+  try {
+    await page.reload();
+    await trigger.click();
+    await button('新建工作区').click();
+    await input.fill(name);
+    await button('创建').click();
+    await page.locator('.spaceTrigger').getByText(name, { exact: true }).waitFor();
+    const w = (await list()).find((w) => w.name === name);
+    const id = w.id;
+    await trigger.click();
+    await button('重命名').click();
+    await input.fill(name + '-edit');
+    await button('保存').click();
+    await page
+      .locator('.spaceTrigger')
+      .getByText(name + '-edit', { exact: true })
+      .waitFor();
+    await page.reload();
+    await page
+      .locator('.spaceTrigger')
+      .getByText(name + '-edit', { exact: true })
+      .waitFor();
+    assert.deepEqual(await request(id, 'tree'), []);
+    assert.deepEqual(await request(id, 'history'), []);
+    await request('abc', 'tree', 'GET', undefined, 400);
+    await request(id, 'order', 'POST', { parent_id: null, ids: [parent.id] }, 400);
+    await request(id, 'nodes/' + parent.id, 'DELETE', { version: parent.version }, 409);
+    await request(id, 'nodes/' + parent.id, 'PUT', { version: parent.version, name, data: parent.data }, 409);
+    const other = (await request(1, 'tree')).find((n) => n.kind === 'request' && n.parent_id === parent.id);
+    assert.ok(other);
+    await request(
+      id,
+      'send',
+      'POST',
+      { requestId: other.id, environmentId: null, storedVersion: other.version, expectedOrigin: target },
+      400,
+    );
+    const globals = await request(1, 'globals');
+    await request(id, 'globals', 'PUT', {
+      vars: [{ name: 'workspaceUrl', enabled: true, value: target }],
+      version: 1,
+    });
+    assert.deepEqual(await request(1, 'globals'), globals);
+    const token = crypto.randomUUID();
+    await request(id, 'cookies', 'POST', { session: token, action: 'set', cookie: 'only=one', url: target });
+    assert.deepEqual(await request(1, 'cookies', 'POST', { session: token, action: 'list' }), []);
+    await session({ BRUNO_MCP_WRITE: '1' }, async (call) => {
+      const space = await call('bruno_create_workspace', { name: name + '-agent' });
+      assert.ok((await call('bruno_list_workspaces')).some((s) => s.id === space.id));
+      const params = { workspaceId: id };
+      await call('bruno_get', { ...params, id: parent.id }, true);
+      await call('bruno_create', { ...params, kind: 'folder', name, parent_id: parent.id }, true);
+      await call(
+        'bruno_sync',
+        {
+          ...params,
+          items: [{ ref: 'x', id: parent.id, version: parent.version, kind: 'collection', name }],
+        },
+        true,
+      );
+      const { results } = await call('bruno_batch_create', {
+        ...params,
+        items: [
+          { ref: 'root', kind: 'collection', name: parent.name },
+          {
+            ref: 'r',
+            parentRef: 'root',
+            kind: 'request',
+            name: 'Ping',
+            config: { url: '{{workspaceUrl}}/changed' },
+          },
+        ],
+      });
+      const [a, b] = await Promise.all(
+        [id, space.id].map((workspaceId) => call('bruno_list', { workspaceId })),
+      );
+      assert.equal(a.total, 2);
+      assert.equal(b.total, 0);
+      const requestId = results[1].id;
+      await request(id, 'send', 'POST', {
+        requestId,
+        environmentId: null,
+        storedVersion: 1,
+        expectedOrigin: target,
+      });
+      assert.equal((await call('bruno_history', params))[0].request_id, requestId);
+      assert.equal((await call('bruno_history', { requestId })).length, 0);
+    });
+    const select = async (id) => {
+      await trigger.click();
+      await page
+        .locator('.spaceList button')
+        .filter({ has: page.getByText('#' + id, { exact: true }) })
+        .click();
+    };
+    await select(1);
+    await page.getByTitle(parent.name, { exact: true }).waitFor();
+    await select(id);
+    await trigger.click();
+    await page.locator('.spaces').getByRole('button', { name: '删除', exact: true }).click();
+    await input.fill(name + '-edit');
+    await button('确认删除').click();
+    await page
+      .locator('.spaceTrigger')
+      .getByText((await list()).find((s) => s.id === 1).name, { exact: true })
+      .waitFor();
+    await request(id, 'tree', 'GET', undefined, 404);
+    assert.ok((await request(1, 'tree')).some((n) => n.id === parent.id));
+    console.log(
+      'PASS: workspace lifecycle, concurrent MCP scopes, tree, cookies, globals, history, execution and cross-workspace guards',
+    );
+  } finally {
+    for (const w of await list())
+      if ([name, name + '-edit', name + '-agent'].includes(w.name))
+        await request(1, 'workspaces/' + w.id, 'DELETE', w);
   }
 }

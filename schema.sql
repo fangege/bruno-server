@@ -1,5 +1,15 @@
+CREATE TABLE IF NOT EXISTS bruno_workspaces (
+ id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+ name VARCHAR(100) NOT NULL UNIQUE,
+ version INT UNSIGNED NOT NULL DEFAULT 1
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+INSERT IGNORE INTO bruno_workspaces (id,name) VALUES (1,'My Workspace');
+
 CREATE TABLE IF NOT EXISTS bruno_nodes (
  id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+ workspace_id INT UNSIGNED NOT NULL DEFAULT 1,
+ INDEX workspace_tree (workspace_id,parent_id),
+ FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE,
  parent_id INT UNSIGNED NULL,
  kind ENUM('collection','folder','request','environment') NOT NULL,
  name VARCHAR(255) NOT NULL,
@@ -20,7 +30,7 @@ CREATE TABLE IF NOT EXISTS bruno_history (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS bruno_globals (
- id TINYINT UNSIGNED PRIMARY KEY,
+ id INT UNSIGNED PRIMARY KEY,
  vars JSON NOT NULL,
  version INT UNSIGNED NOT NULL DEFAULT 1
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

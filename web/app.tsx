@@ -1,3 +1,4 @@
+import { WorkspacePicker } from './workspaces.tsx';
 import { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ThemeProvider } from 'styled-components';
@@ -14,7 +15,6 @@ import {
   IconDots,
   IconX,
   IconDatabase,
-  IconHome,
   IconRefresh,
   IconSettings,
   IconLayoutSidebar,
@@ -30,16 +30,23 @@ import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import './style.css';
 
-async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-  const r = await fetch('/api/' + path, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
-  const v = await r.json();
-  if (!r.ok) throw Error(v.error || '操作失败');
-  return v;
+function workspaceApi(workspaceId: number) {
+  return async function api<T>(
+    path: string,
+    method = 'GET',
+    body?: unknown,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const r = await fetch('/api/' + path, {
+      method,
+      headers: { 'X-Workspace-Id': String(workspaceId), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+    const v = await r.json();
+    if (!r.ok) throw Error(v.error || '操作失败');
+    return v;
+  };
 }
 const labels = {
   global: '全局变量',
@@ -50,6 +57,20 @@ const labels = {
 };
 type Modal = { copy?: Data; kind: Item['kind'] | 'global'; parent_id: number | null; item?: Item };
 function App() {
+  const [workspaceId, setId] = useState(Number(sessionStorage.workspaceId || localStorage.workspaceId) || 1);
+  function activate(id: number) {
+    sessionStorage.workspaceId = localStorage.workspaceId = String(id);
+    setId(id);
+  }
+  useEffect(() => {
+    sessionStorage.workspaceId = String(workspaceId);
+  }, [workspaceId]);
+  return <Workspace key={workspaceId} workspaceId={workspaceId} activate={activate} />;
+}
+function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (id: number) => void }) {
+  const [api] = useState(() => workspaceApi(workspaceId));
+  const suffix = workspaceId === 1 ? '' : '.' + workspaceId;
+
   const [tool, showTool] = useState('');
   const [attachments, setAttachments] = useState<Record<number, Attachment[]>>({});
   const [drag, dragging] = useState<Item | null>(null);
@@ -78,7 +99,7 @@ function App() {
   const [globals, setGlobals] = useState<{ vars: Data['vars']; version: number }>({ vars: [], version: 0 });
   const [focus, focusGroup] = useState(0);
   const [items, setItems] = useState<Item[]>([]);
-  const [current, select] = useState(Number(localStorage.lastRequest) || 0);
+  const [current, select] = useState(Number(localStorage['lastRequest' + suffix]) || 0);
   const [tabs, setTabs] = useState<number[]>([]);
   const [drafts, write] = useState<Record<number, Data>>({});
   const [closed, fold] = useState<number[]>([]);
@@ -94,7 +115,9 @@ function App() {
   const [filter, search] = useState('');
   const [collapsed, toggle] = useState(window.innerWidth <= 680);
   const [darkMode, switchTheme] = useState(localStorage.theme !== 'light');
-  const [envs, setEnvs] = useState<Record<number, number>>(JSON.parse(localStorage.environments || '{}'));
+  const [envs, setEnvs] = useState<Record<number, number>>(
+    JSON.parse(localStorage['environments' + suffix] || '{}'),
+  );
   const dialog = useRef<HTMLDialogElement>(null);
   const find = (id: number | null) => items.find((n) => n.id === id);
   const active = find(current);
@@ -136,7 +159,7 @@ function App() {
     refresh();
   }, []);
   useEffect(() => {
-    if (!loading) localStorage.lastRequest = current;
+    if (!loading) localStorage['lastRequest' + suffix] = current;
   }, [current, loading]);
   function open(id: number) {
     if (window.innerWidth <= 680) toggle(true);
@@ -162,7 +185,7 @@ function App() {
   function choose(root: number, id: number) {
     const next = { ...envs, [root]: id };
     setEnvs(next);
-    localStorage.environments = JSON.stringify(next);
+    localStorage['environments' + suffix] = JSON.stringify(next);
   }
   function pathFor(n: Item): string {
     const parent = find(n.parent_id);
@@ -320,7 +343,7 @@ function App() {
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (modal || tool || !(e.ctrlKey || e.metaKey)) return;
+      if (document.querySelector('dialog[open]') || modal || tool || !(e.ctrlKey || e.metaKey)) return;
       if (e.key === 's') {
         e.preventDefault();
         save();
@@ -443,7 +466,22 @@ function App() {
           <button title="切换侧栏" onClick={() => toggle(!collapsed)}>
             <IconLayoutSidebar />
           </button>
-          <IconHome /> My Workspace <i />
+          <WorkspacePicker
+            api={api}
+            id={workspaceId}
+            activate={activate}
+            canLeave={() => {
+              if (pending || Object.keys(busy).length) {
+                notify('请先完成保存或停止正在发送的请求');
+                return false;
+              }
+              return (
+                !(Object.keys(drafts).length || Object.values(attachments).some((a) => a.length)) ||
+                confirm('切换工作区将丢弃未保存的修改和附件，是否继续？')
+              );
+            }}
+          />
+          <i />
           <button onClick={() => showTool('导入集合')}>导入集合</button>
           <button
             onClick={() => {

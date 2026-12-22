@@ -19,7 +19,7 @@ export function checkParent(v: Pick<Item, 'parent_id' | 'kind'>, list: Item[]) {
 }
 
 export class BatchConflict extends Problem {}
-export async function applyBatch(pool: Pool, input: unknown) {
+export async function applyBatch(pool: Pool, input: unknown, workspaceId: number) {
   const { items, sync, dryRun } = batch.parse(input);
   const conn = await pool.getConnection();
   const results = [];
@@ -30,7 +30,9 @@ export async function applyBatch(pool: Pool, input: unknown) {
     await conn.beginTransaction();
     // Lock the tree in ID order to serialize duplicate checks across concurrent imports.
     const [list] = await conn.query<(RowDataPacket & Item)[]>(
-      'SELECT id,parent_id,kind,name,version FROM bruno_nodes ORDER BY id' + (dryRun ? '' : ' FOR UPDATE'),
+      'SELECT id,parent_id,kind,name,version FROM bruno_nodes WHERE workspace_id=? ORDER BY id' +
+        (dryRun ? '' : ' FOR UPDATE'),
+      [workspaceId],
     );
     for (const op of items) {
       line++;
@@ -61,9 +63,10 @@ export async function applyBatch(pool: Pool, input: unknown) {
       if (!old || sync || op.config?.method) {
         let original = data.parse(empty);
         if (old) {
-          const [[stored]] = await conn.execute<RowDataPacket[]>('SELECT data FROM bruno_nodes WHERE id=?', [
-            old.id,
-          ]);
+          const [[stored]] = await conn.execute<RowDataPacket[]>(
+            'SELECT data FROM bruno_nodes WHERE workspace_id=? AND id=?',
+            [workspaceId, old.id],
+          );
           original = data.parse(typeof stored.data === 'string' ? JSON.parse(stored.data) : stored.data);
           original.vars = unlock(original.vars);
         }
@@ -92,13 +95,13 @@ export async function applyBatch(pool: Pool, input: unknown) {
           const encoded = JSON.stringify({ ...next, vars: seal(next.vars) });
           if (old) {
             await conn.execute(
-              'UPDATE bruno_nodes SET parent_id=?,name=?,data=?,version=version+1 WHERE id=?',
-              [parent_id, op.name, encoded, old.id],
+              'UPDATE bruno_nodes SET parent_id=?,name=?,data=?,version=version+1 WHERE workspace_id=? AND id=?',
+              [parent_id, op.name, encoded, workspaceId, old.id],
             );
           } else {
             const [r] = await conn.execute<ResultSetHeader>(
-              'INSERT INTO bruno_nodes (parent_id,kind,name,data) VALUES (?,?,?,?)',
-              [parent_id, op.kind, op.name, encoded],
+              'INSERT INTO bruno_nodes (workspace_id,parent_id,kind,name,data) VALUES (?,?,?,?,?)',
+              [workspaceId, parent_id, op.kind, op.name, encoded],
             );
             nodeId = r.insertId;
           }

@@ -2,13 +2,14 @@ import { CookieJar, Cookie } from 'tough-cookie';
 import { z } from 'zod';
 import { Problem } from './model.ts';
 const jars = new Map<string, CookieJar>();
-export function jarFor(session: string) {
+export function jarFor(session: string, workspaceId = 1) {
   z.uuid().parse(session);
-  let jar = jars.get(session);
+  const key = workspaceId + ':' + session;
+  let jar = jars.get(key);
   if (!jar) {
     if (jars.size >= 100) jars.delete(jars.keys().next().value!);
     jar = new CookieJar();
-    jars.set(session, jar);
+    jars.set(key, jar);
   }
   return jar;
 }
@@ -21,8 +22,8 @@ export const cookieInput = z.object({
   path: z.string().optional(),
   key: z.string().optional(),
 });
-export async function cookies(input: z.infer<typeof cookieInput>) {
-  const jar = jarFor(input.session);
+export async function cookies(input: z.infer<typeof cookieInput>, workspaceId = 1) {
+  const jar = jarFor(input.session, workspaceId);
   if (input.action === 'clear') await jar.removeAllCookies();
   if (input.action === 'set') {
     try {

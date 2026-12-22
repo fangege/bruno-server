@@ -149,7 +149,7 @@ export function parseCollection(input: unknown) {
     throw new Problem('集合解析失败，请检查 JSON 或 .bru 文件格式');
   }
 }
-export async function importCollection(pool: Pool, input: unknown) {
+export async function importCollection(pool: Pool, input: unknown, workspaceId: number) {
   const root = parseCollection(input);
   const conn = await pool.getConnection();
   let total = 0;
@@ -157,8 +157,14 @@ export async function importCollection(pool: Pool, input: unknown) {
     if (++total > 2000 || depth > 13) throw new Problem('集合超过 2000 项或目录过深');
     const v = create.parse({ ...n, parent_id });
     const [row] = await conn.execute<ResultSetHeader>(
-      'INSERT INTO bruno_nodes (parent_id,kind,name,data) VALUES (?,?,?,?)',
-      [parent_id, v.kind, v.name, JSON.stringify({ ...v.data, vars: seal(mergeSecrets(v.data.vars)) })],
+      'INSERT INTO bruno_nodes (workspace_id,parent_id,kind,name,data) VALUES (?,?,?,?,?)',
+      [
+        workspaceId,
+        parent_id,
+        v.kind,
+        v.name,
+        JSON.stringify({ ...v.data, vars: seal(mergeSecrets(v.data.vars)) }),
+      ],
     );
     for (const child of n.children) await save(child, row.insertId, depth + 1);
   }

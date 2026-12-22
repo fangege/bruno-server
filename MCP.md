@@ -15,7 +15,7 @@ BRUNO_MCP_WRITE=1
 ```
 
 - 默认 BRUNO_MCP_HOST 为 127.0.0.1，改为 0.0.0.0 后可通过部署节点任意 IPv4 网卡上的可达地址连接。未配置 BRUNO_WEB_ORIGIN 时 Web 页面和 /api 限回环地址。Docker 部署使用独立 Web 密码和 MCP 令牌，详见 [部署说明](./README.md)。
-- 不设 BRUNO_MCP_TOKEN 时所有能访问该端口的 Agent 都有相同权限。只在可信网络内使用此方式，并限制防火墙来源。BRUNO_MCP_WRITE 默认 0，仅提供查询。设为 1 可创建、修改整个工作区。此项不会开启请求执行。
+- 不设 BRUNO_MCP_TOKEN 时所有能访问该端口的 Agent 都有相同权限。只在可信网络内使用此方式，并限制防火墙来源。BRUNO_MCP_WRITE 默认 0，仅提供查询。设为 1 可在各工作区创建和修改数据。此项不会开启请求执行。
 - 如需共享凭据，在节点设置 BRUNO_MCP_TOKEN，客户端传 Authorization 请求头，值为 Bearer 加空格和令牌。跨不可信网络时使用 HTTPS，仅将 /mcp 路径转发到本机 3100 端口。已有 HTTPS 反向代理在同一节点时可保留默认回环监听。
 - 标准 Agent 通常不会发送 Origin。带 Origin 的客户端需要将其页面来源加入 BRUNO_MCP_ALLOWED_ORIGINS，例如 https://agent.example.org，可用英文逗号分隔，不能带路径。该项与请求代理的 ALLOWED_ORIGINS 不同。
 - 远程模式下写入、执行许可在服务节点上配置，客户端设置环境变量无法提升权限。stdio 模式下这些许可仍在各自的客户端进程设置。
@@ -39,10 +39,18 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 3. 重新连接客户端，查看工具列表。示例开启读写，不开启实际发送。去掉 BRUNO_MCP_WRITE 即为只读。客户端应直接调用 node，避免 npm 输出干扰 stdio。
 4. 可对 Agent 说“列出 Bruno 集合，在我指定的集合下创建一个 GET 请求，地址用 {{baseUrl}}/health，只保存，不发送”。在 Web 端先保存已有草稿，再点击集合侧栏刷新查看。
 
+## 工作区
+
+用 `bruno_list_workspaces` 查询工作区。可写时支持 `bruno_create_workspace`，例如 `{"name":"首页业务"}`。将返回的 id 作为后续数据调用的顶层 workspaceId。一次批量操作只能针对一个工作区，预览和提交必须指定相同的 ID。例如用 `bruno_list` 查询 `{"workspaceId":2,"parent_id":null}`。
+
+工作区选择独立于 Web 标签页。省略 workspaceId 仍访问默认工作区 1，指定无效 ID 会失败。共享令牌允许选择任意工作区，执行请求仍需满足原有版本、环境和来源许可。
+
 ## 工具
 
 |工具|用途|
 |---|---|
+|bruno_list_workspaces|查询工作区 ID、名称、版本|
+|bruno_create_workspace|创建空工作区，需要写权限|
 |bruno_list|按名称、类型或父节点分页查询。parent_id 为 null 时查根集合|
 |bruno_get|查看字段名、变量名、认证类型、请求方法和版本号|
 |bruno_history|查询最近 100 条记录内的状态与耗时|
@@ -123,5 +131,5 @@ HTTP 默认期望 2xx。expectedCode 严格比较响应 JSON 顶层 code，字�
 
 - 工具结果不返回 URL 原文、请求正文、字段值、凭据字段或响应内容。集合名、请求名、参数名、变量名等会发送给 Agent，请不要在名称中保存秘密。
 - MCP 进程会在本机读取完整集合以便合并修改。权限开关只作用于此适配器。Web API 仍是无登录的本机服务，其他有本机网络访问权限的程序可直接访问。请只连接可信客户端。
-- 写入针对整个工作区，允许修改既有请求和环境。其他人或 Agent 修改后发送前应重新检查请求地址和变量。未配置全局变量写入和删除工具。
+- 写入限定在单次指定的工作区，允许修改既有请求和环境。其他人或 Agent 修改后发送前应重新检查请求地址和变量。未配置全局变量写入和删除工具。
 - 运行 `npm test` 可执行真实 stdio 客户端测试，使用临时集合和本机回显服务。

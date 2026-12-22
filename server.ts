@@ -1,3 +1,4 @@
+import { mountWorkspaces, migrateWorkspaces } from './workspaces.ts';
 import { applyBatch, checkParent, BatchConflict } from './batch.ts';
 import { webAccess } from './access.ts';
 import { mountMcp } from './mcp-http.ts';
@@ -21,6 +22,7 @@ const pool = mysql.createPool({
 });
 for (const sql of (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).split(';'))
   if (sql.trim()) await pool.query(sql);
+await migrateWorkspaces(pool);
 const port = z.coerce
   .number()
   .int()
@@ -55,17 +57,19 @@ app.use((req, res, next) => {
     );
   next();
 });
+mountWorkspaces(app, pool);
 app.use('/api/send', express.json({ limit: '16mb' }));
 app.post('/api/import', express.json({ limit: '12mb' }), async (req, res) => {
   const { importCollection } = await import('./imports.ts');
-  await importCollection(pool, req.body);
+  await importCollection(pool, req.body, res.locals.workspaceId);
   res.json({ ok: true });
 });
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static('build'));
-async function nodes() {
+async function nodes(workspaceId: number) {
   const [rows] = await pool.query<(RowDataPacket & Item)[]>(
-    'SELECT id,parent_id,name,kind,data,version FROM bruno_nodes LEFT JOIN bruno_order ON node_id=id ORDER BY position_index IS NULL,position_index,id',
+    'SELECT id,parent_id,name,kind,data,version FROM bruno_nodes LEFT JOIN bruno_order ON node_id=id WHERE workspace_id=? ORDER BY position_index IS NULL,position_index,id',
+    [workspaceId],
   );
   return rows
     .map((r) => ({
@@ -74,8 +78,11 @@ async function nodes() {
     }))
     .map((n) => ({ ...n, data: { ...n.data, vars: unlock(n.data.vars) } })) as Item[];
 }
-async function globals() {
-  const [[r]] = await pool.query<RowDataPacket[]>('SELECT vars,version FROM bruno_globals WHERE id=1');
+async function globals(workspaceId: number) {
+  const [[r]] = await pool.query<RowDataPacket[]>('SELECT vars,version FROM bruno_globals WHERE id=?', [
+    workspaceId,
+  ]);
+  if (!r) throw new Problem('工作区不存在');
   return {
     vars: unlock(variables.parse(typeof r.vars === 'string' ? JSON.parse(r.vars) : r.vars)),
     version: r.version,
@@ -86,15 +93,17 @@ app.post('/api/curl', async (req, res) => {
   if (typeof req.body.text === 'string') res.json(parseCurl(req.body.text));
   else res.json({ text: exportCurl(data.parse(req.body.data)) });
 });
-app.post('/api/cookies', async (req, res) => res.json(await cookies(cookieInput.parse(req.body))));
+app.post('/api/cookies', async (req, res) =>
+  res.json(await cookies(cookieInput.parse(req.body), res.locals.workspaceId)),
+);
 app.post('/api/order', async (req, res) => {
   const { parent_id, ids } = z.object({ parent_id: id.nullable(), ids: z.array(id).min(1) }).parse(req.body);
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
     const [list] = await conn.execute<RowDataPacket[]>(
-      "SELECT id FROM bruno_nodes WHERE parent_id <=> ? AND kind <> 'environment' FOR UPDATE",
-      [parent_id],
+      "SELECT id FROM bruno_nodes WHERE workspace_id=? AND parent_id <=> ? AND kind <> 'environment' FOR UPDATE",
+      [res.locals.workspaceId, parent_id],
     );
     const expected = new Set(list.map((r) => r.id));
     if (expected.size !== ids.length || !ids.every((i) => expected.delete(i)))
@@ -113,40 +122,55 @@ app.post('/api/order', async (req, res) => {
   }
 });
 app.get('/api/globals', async (_, res) => {
-  const g = await globals();
+  const g = await globals(res.locals.workspaceId);
   res.json({ ...g, vars: mask(g.vars) });
 });
 app.put('/api/globals', async (req, res) => {
   const v = z.object({ vars: variables, version: id }).parse(req.body);
   const [result] = await pool.execute<ResultSetHeader>(
-    'UPDATE bruno_globals SET vars=?,version=version+1 WHERE id=1 AND version=?',
-    [JSON.stringify(seal(mergeSecrets(v.vars, (await globals()).vars))), v.version],
+    'UPDATE bruno_globals SET vars=?,version=version+1 WHERE id=? AND version=?',
+    [
+      JSON.stringify(seal(mergeSecrets(v.vars, (await globals(res.locals.workspaceId)).vars))),
+      res.locals.workspaceId,
+      v.version,
+    ],
   );
   if (!result.affectedRows) return res.status(409).json({ error: '全局变量已更新，请刷新后重试' });
   res.json({ ...v, vars: mask(v.vars), version: v.version + 1 });
 });
 const safeData = (d: Item['data']) => ({ ...d, vars: mask(d.vars) });
 app.get('/api/tree', async (_, res) =>
-  res.json((await nodes()).map((n) => ({ ...n, data: safeData(n.data) }))),
+  res.json((await nodes(res.locals.workspaceId)).map((n) => ({ ...n, data: safeData(n.data) }))),
 );
 app.get('/api/history', async (_, res) => {
-  const [rows] = await pool.query('SELECT * FROM bruno_history ORDER BY id DESC LIMIT 100');
+  const [rows] = await pool.query(
+    'SELECT h.* FROM bruno_history h JOIN bruno_nodes n ON n.id=h.request_id WHERE n.workspace_id=? ORDER BY h.id DESC LIMIT 100',
+    [res.locals.workspaceId],
+  );
   res.json(rows);
 });
-app.post('/api/batch', async (req, res) => res.json(await applyBatch(pool, req.body)));
+app.post('/api/batch', async (req, res) =>
+  res.json(await applyBatch(pool, req.body, res.locals.workspaceId)),
+);
 app.post('/api/nodes', async (req, res) => {
   const v = create.parse(req.body);
-  checkParent(v, await nodes());
+  checkParent(v, await nodes(res.locals.workspaceId));
   const [result] = await pool.execute<ResultSetHeader>(
-    'INSERT INTO bruno_nodes (parent_id,kind,name,data) VALUES (?,?,?,?)',
-    [v.parent_id, v.kind, v.name, JSON.stringify({ ...v.data, vars: seal(mergeSecrets(v.data.vars)) })],
+    'INSERT INTO bruno_nodes (workspace_id,parent_id,kind,name,data) VALUES (?,?,?,?,?)',
+    [
+      res.locals.workspaceId,
+      v.parent_id,
+      v.kind,
+      v.name,
+      JSON.stringify({ ...v.data, vars: seal(mergeSecrets(v.data.vars)) }),
+    ],
   );
   res.status(201).json({ ...v, data: safeData(v.data), id: result.insertId, version: 1 });
 });
 app.put('/api/nodes/:id', async (req, res) => {
   const nodeId = id.parse(Number(req.params.id));
   const v = save.extend({ version: id, parent_id: id.nullable().optional() }).parse(req.body);
-  const list = await nodes();
+  const list = await nodes(res.locals.workspaceId);
   if (v.parent_id !== undefined) {
     const item = list.find((n) => n.id === nodeId);
     if (!item) throw new Problem('记录已删除');
@@ -156,7 +180,7 @@ app.put('/api/nodes/:id', async (req, res) => {
     }
   }
   const [result] = await pool.execute<ResultSetHeader>(
-    'UPDATE bruno_nodes SET name=?,data=?,parent_id=COALESCE(?,parent_id),version=version+1 WHERE id=? AND version=?',
+    'UPDATE bruno_nodes SET name=?,data=?,parent_id=COALESCE(?,parent_id),version=version+1 WHERE workspace_id=? AND id=? AND version=?',
     [
       v.name,
       JSON.stringify({
@@ -164,6 +188,7 @@ app.put('/api/nodes/:id', async (req, res) => {
         vars: seal(mergeSecrets(v.data.vars, list.find((n) => n.id === nodeId)?.data.vars)),
       }),
       v.parent_id ?? null,
+      res.locals.workspaceId,
       nodeId,
       v.version,
     ],
@@ -172,10 +197,10 @@ app.put('/api/nodes/:id', async (req, res) => {
   res.json({ ...v, data: safeData(v.data), version: v.version + 1 });
 });
 app.delete('/api/nodes/:id', async (req, res) => {
-  const [result] = await pool.execute<ResultSetHeader>('DELETE FROM bruno_nodes WHERE id=? AND version=?', [
-    id.parse(Number(req.params.id)),
-    id.parse(req.body.version),
-  ]);
+  const [result] = await pool.execute<ResultSetHeader>(
+    'DELETE FROM bruno_nodes WHERE workspace_id=? AND id=? AND version=?',
+    [res.locals.workspaceId, id.parse(Number(req.params.id)), id.parse(req.body.version)],
+  );
   if (!result.affectedRows) return res.status(409).json({ error: '数据已变化，请刷新页面' });
   res.json({ ok: true });
 });
@@ -198,10 +223,10 @@ app.post('/api/send', async (req, res) => {
       }),
     ])
     .parse(req.body);
-  const list = await nodes();
+  const list = await nodes(res.locals.workspaceId);
   const request = list.find((n) => n.id === v.requestId && n.kind === 'request');
   if (!request) throw new Problem('找不到请求');
-  const layers = layersFor(list, request, v.environmentId, (await globals()).vars);
+  const layers = layersFor(list, request, v.environmentId, (await globals(res.locals.workspaceId)).vars);
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
   const config = prepare(
@@ -209,7 +234,7 @@ app.post('/api/send', async (req, res) => {
     layers,
     stored ? [] : v.files,
   );
-  const jar = !stored && v.session ? jarFor(v.session) : undefined;
+  const jar = !stored && v.session ? jarFor(v.session, res.locals.workspaceId) : undefined;
   if (jar && !config.headers.cookie) {
     const cookie = await jar.getCookieString(config.url.href);
     if (cookie) config.headers.cookie = cookie;
@@ -254,6 +279,7 @@ const onError: express.ErrorRequestHandler = (error, _req, res, _next) => {
   if (error instanceof z.ZodError) return res.status(400).json({ error: '参数有误，请检查名称及请求配置' });
   if (error instanceof BatchConflict) return res.status(409).json({ error: error.message });
   if (error instanceof Problem) return res.status(400).json({ error: error.message });
+  if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: '名称已存在' });
   if (error.status === 413) return res.status(413).json({ error: '请求超过大小限制' });
   console.error(error.code || error.name);
   res.status(500).json({ error: '操作失败，请检查服务和数据库连接' });

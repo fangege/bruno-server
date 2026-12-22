@@ -30,6 +30,7 @@ test('HTTP MCP token protects tool discovery; read-only exposes no writes', asyn
       'bruno_get',
       'bruno_history',
       'bruno_list',
+      'bruno_list_workspaces',
     ]);
   } finally {
     await client.close();

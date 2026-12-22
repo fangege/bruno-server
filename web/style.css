@@ -664,3 +664,51 @@ select.box {
 .cmHost .cm-tooltip-autocomplete {
   font-family: Consolas, monospace;
 }
+
+.spaceTrigger {
+  max-width: min(26vw, 210px);
+  flex: none;
+}
+.spaceTrigger span,
+.spaceList span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spaces {
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+}
+.spaces p {
+  overflow-wrap: anywhere;
+}
+.spaceList {
+  margin-top: 16px;
+  max-height: 45vh;
+  overflow-y: auto;
+}
+.spaceList button {
+  width: 100%;
+  padding: 10px;
+  gap: 10px;
+}
+.spaceList small {
+  color: var(--muted);
+}
+.spaces .danger {
+  color: var(--red);
+}
+@media (max-width: 1250px) {
+  header strong {
+    display: none;
+  }
+}
+@media (max-width: 680px) {
+  .spaceTrigger {
+    max-width: 44vw;
+  }
+  .spaces .controls {
+    flex-wrap: wrap;
+  }
+}

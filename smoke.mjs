@@ -1,4 +1,4 @@
-import { testMcp, testRemoteMcp } from './mcp-test.mjs';
+import { testMcp, testRemoteMcp, testWorkspaces } from './mcp-test.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -322,6 +322,7 @@ try {
   console.log('PASS: folding, reordering, file bytes, cookies, secret masking and send, cURL and Postman');
   await testMcp(rootNode, target, tree);
   await testRemoteMcp(rootNode, root);
+  await testWorkspaces(page, root, rootNode, target);
   console.log('PASS: browser create, save, reload, execute, history, conflict, private target');
 } catch (e) {
   console.error('Browser test failed');

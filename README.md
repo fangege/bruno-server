@@ -2,6 +2,16 @@
 
 独立运行的 Node.js 24 + TypeScript + React 应用。使用 Express 和 mysql2。构建、运行和测试均不需要原版 Bruno 仓库或 Electron。来自 Bruno 的主题、请求方法组件及图标已随项目放在 [web/vendor/bruno](./web/vendor/bruno)，保留了 [MIT 许可](./web/vendor/bruno/license.md)。
 
+## 工作区
+
+在左上角点击工作区名称，切换、新建或管理当前工作区。首次升级会为原来的集合和请求补上默认工作区 ID 1，保留原 ID、版本、加密数据、排序和历史。默认工作区可改名，不能删除。删除其他工作区需输入名称，确认后永久删除该区数据。
+
+每个工作区独立保存集合树、环境、全局变量、排序和历史。Cookie 还按浏览器会话区分。不同标签页可同时使用不同工作区。当前使用共享访问凭据，所有获准登录的人都能选择任何工作区，尚未实施成员权限。
+
+升级前备份数据库和加密密钥，停掉连接同一库的旧版实例，首次启动需要建表和 ALTER 权限。升级后请勿混用不识别工作区的旧版服务。
+
+使用 GET /api/workspaces 列出工作区，POST 同一路径创建（name），PUT /api/workspaces/:id 重命名，DELETE 同一路径删除（都传 name 和 version）。其余数据 API 统一用请求头 `X-Workspace-Id` 指定目标，缺省为 1。MCP 用法见 [MCP.md](./MCP.md)。
+
 ## Docker 部署
 
 安装 Docker Compose v2。复制 `deploy.env.example` 为 `.env`，填写现有 MySQL 的 DB_DSN、浏览器实际访问的 BRUNO_WEB_ORIGIN（如 `https://bruno.example.org` 或 `http://192.168.1.100:3100`，无末尾斜杠）、BRUNO_WEB_PASSWORD 和独立的 BRUNO_MCP_TOKEN。已有加密数据时请先将原 .bruno-key 内容设置为 BRUNO_SECRET_KEY。若数据库在宿主机，容器内地址用 host.docker.internal。不要将真实配置提交到 Git。
@@ -12,7 +22,7 @@ docker compose up -d --build --wait
 
 新环境也可同时启动 MySQL 8.4。设置 MYSQL_PASSWORD，并将 DB_DSN 填为 `dsn://bruno:相同密码@tcp(mysql:3306)/bruno`，执行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d --build --wait`。MySQL 不向宿主机发布端口。密码在首次创建数据卷时生效。应用密钥和数据库用独立卷保存，不要在有业务数据的节点上执行 down -v。
 
-浏览器用用户名 `bruno` 和 BRUNO_WEB_PASSWORD 进行 HTTP Basic 认证。MCP 客户端连接同一来源的 `/mcp`，使用独立的 Bearer 令牌，默认只读。健康检查 `GET /healthz` 只返回数据库可用状态。容器用 BRUNO_PORT 配置宿主机端口，默认 3100。反向代理部署时设置 BRUNO_BIND_IP=127.0.0.1，保留原始 Host（含非默认端口）和 Authorization。跨网络使用 HTTPS，避免通过明文 HTTP 传递凭据。页面访问者共享同一工作区和请求执行权限，请只授予可信人员。
+浏览器用用户名 `bruno` 和 BRUNO_WEB_PASSWORD 进行 HTTP Basic 认证。MCP 客户端连接同一来源的 `/mcp`，使用独立的 Bearer 令牌，默认只读。健康检查 `GET /healthz` 只返回数据库可用状态。容器用 BRUNO_PORT 配置宿主机端口，默认 3100。反向代理部署时设置 BRUNO_BIND_IP=127.0.0.1，保留原始 Host（含非默认端口）和 Authorization。跨网络使用 HTTPS，避免通过明文 HTTP 传递凭据。页面访问者可切换所有工作区并共享请求执行权限，请只授予可信人员。
 
 ## 本机启动
 
