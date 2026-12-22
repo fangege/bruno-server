@@ -1,0 +1,46 @@
+name: Container validation
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      BRUNO_BIND_IP: 127.0.0.1
+      BRUNO_WEB_ORIGIN: http://127.0.0.1:3100
+      BRUNO_MCP_WRITE: "1"
+      COMPOSE_FILE: compose.yaml:compose.mysql.yaml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the application with disposable MySQL
+        run: |
+          db=$(openssl rand -hex 24)
+          {
+            echo "MYSQL_PASSWORD=$db"
+            echo "DB_DSN=dsn://bruno:$db@tcp(mysql:3306)/bruno"
+            echo "BRUNO_WEB_PASSWORD=$(openssl rand -hex 24)"
+            echo "BRUNO_MCP_TOKEN=$(openssl rand -hex 24)"
+          } >> "$GITHUB_ENV"
+      - run: docker compose up --build --wait --wait-timeout 180
+      - name: Check isolation, web assets, storage and MCP over HTTP
+        run: |
+          url="$BRUNO_WEB_ORIGIN"
+          curl -fsS "$url/healthz"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url/api/tree")" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/mcp")" = 401
+          curl -fsS -u "bruno:$BRUNO_WEB_PASSWORD" "$url/" | grep app.js
+          curl -fsS -u "bruno:$BRUNO_WEB_PASSWORD" "$url/api/tree" | jq -e 'length == 0'
+          curl -fsS -H "Authorization: Bearer $BRUNO_MCP_TOKEN" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bruno_list","arguments":{}}}' \
+            "$url/mcp" | jq -e '.result.content[0].text | fromjson | .total == 0'
+          docker compose exec -T bruno sh -c 'test ! -e .env.local && test ! -e .bruno-key && test "$(id -u)" != 0'
+      - if: failure()
+        run: docker compose logs bruno --tail 50
+      - if: always()
+        run: docker compose down -v

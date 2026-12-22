@@ -1,0 +1,25 @@
+services:
+  bruno:
+    build: .
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${BRUNO_BIND_IP:-0.0.0.0}:${BRUNO_PORT:-3100}:3100"
+    environment:
+      DB_DSN: ${DB_DSN:?Set DB_DSN}
+      BRUNO_WEB_ORIGIN: ${BRUNO_WEB_ORIGIN:?Set BRUNO_WEB_ORIGIN}
+      BRUNO_WEB_PASSWORD: ${BRUNO_WEB_PASSWORD:?Set BRUNO_WEB_PASSWORD}
+      BRUNO_MCP_HOST: 0.0.0.0
+      BRUNO_MCP_TOKEN: ${BRUNO_MCP_TOKEN:?Set BRUNO_MCP_TOKEN}
+      BRUNO_MCP_WRITE: "${BRUNO_MCP_WRITE:-0}"
+      BRUNO_MCP_RUN: "${BRUNO_MCP_RUN:-}"
+      BRUNO_MCP_ORIGIN: "${BRUNO_MCP_ORIGIN:-}"
+      BRUNO_MCP_ALLOWED_ORIGINS: "${BRUNO_MCP_ALLOWED_ORIGINS:-}"
+      BRUNO_SECRET_KEY: "${BRUNO_SECRET_KEY:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
+    volumes:
+      - keys:/app/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+volumes:
+  keys:

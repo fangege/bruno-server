@@ -1,7 +1,8 @@
+import { copyText, newSession } from './browser.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { Data } from '../model.ts';
 import { IconX } from '@tabler/icons-react';
-export const session = sessionStorage.brunoSession ?? (sessionStorage.brunoSession = crypto.randomUUID());
+export const session = sessionStorage.brunoSession ?? (sessionStorage.brunoSession = newSession());
 type Cookie = { domain: string; path: string; key: string; secure: boolean; httpOnly: boolean };
 type Api = <T>(path: string, method: string, body: unknown) => Promise<T>;
 export function Tools({
@@ -173,7 +174,7 @@ export function Tools({
               disabled={pending || !text}
               onClick={() =>
                 run(async () => {
-                  if (kind === '导出 cURL') await navigator.clipboard.writeText(text);
+                  if (kind === '导出 cURL') await copyText(text);
                   else apply(await api<Data>('curl', 'POST', { text }));
                   close();
                 })

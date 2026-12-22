@@ -2,7 +2,19 @@
 
 独立运行的 Node.js 24 + TypeScript + React 应用。使用 Express 和 mysql2。构建、运行和测试均不需要原版 Bruno 仓库或 Electron。来自 Bruno 的主题、请求方法组件及图标已随项目放在 [web/vendor/bruno](./web/vendor/bruno)，保留了 [MIT 许可](./web/vendor/bruno/license.md)。
 
-## 启动
+## Docker 部署
+
+安装 Docker Compose v2。复制 `deploy.env.example` 为 `.env`，填写现有 MySQL 的 DB_DSN、浏览器实际访问的 BRUNO_WEB_ORIGIN（如 `https://bruno.example.org` 或 `http://192.168.1.100:3100`，无末尾斜杠）、BRUNO_WEB_PASSWORD 和独立的 BRUNO_MCP_TOKEN。已有加密数据时请先将原 .bruno-key 内容设置为 BRUNO_SECRET_KEY。若数据库在宿主机，容器内地址用 host.docker.internal。不要将真实配置提交到 Git。
+
+```sh
+docker compose up -d --build --wait
+```
+
+新环境也可同时启动 MySQL 8.4。设置 MYSQL_PASSWORD，并将 DB_DSN 填为 `dsn://bruno:相同密码@tcp(mysql:3306)/bruno`，执行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d --build --wait`。MySQL 不向宿主机发布端口。密码在首次创建数据卷时生效。应用密钥和数据库用独立卷保存，不要在有业务数据的节点上执行 down -v。
+
+浏览器用用户名 `bruno` 和 BRUNO_WEB_PASSWORD 进行 HTTP Basic 认证。MCP 客户端连接同一来源的 `/mcp`，使用独立的 Bearer 令牌，默认只读。健康检查 `GET /healthz` 只返回数据库可用状态。容器用 BRUNO_PORT 配置宿主机端口，默认 3100。反向代理部署时设置 BRUNO_BIND_IP=127.0.0.1，保留原始 Host（含非默认端口）和 Authorization。跨网络使用 HTTPS，避免通过明文 HTTP 传递凭据。页面访问者共享同一工作区和请求执行权限，请只授予可信人员。
+
+## 本机启动
 
 在 `D:\code\bruno_web\bruno-server` 中运行。首次安装执行 `npm ci`。数据库只需设置一个环境变量 `DB_DSN`。以下为 PowerShell 示例，请替换示例账号和地址。
 
@@ -45,7 +57,7 @@ npm start
 
 ## 使用范围
 
-- Web 管理界面和 /api 仅允许本机访问，无登录和用户隔离。/mcp 可单独开放给远程客户端。未标记为敏感的配置可被连接此服务的浏览器读取。仅用于受信任的本地环境，请勿写入生产密钥或直接开放公网。
+- 直接启动默认仅允许本机访问 Web。远程部署设置 BRUNO_WEB_ORIGIN、BRUNO_WEB_PASSWORD 和 BRUNO_MCP_HOST=0.0.0.0。Web 密码也保护本机入口，不支持分用户隔离。/mcp 可单独开放给远程客户端。未标记为敏感的配置可被连接此服务的浏览器读取。仅用于受信任的本地环境，请勿写入生产密钥或直接开放公网。
 - 请求从 Node.js 主机发出。内网、本机等非公网目标默认禁止。按需在 .env.local 设置 ALLOWED_ORIGINS，例如 `ALLOWED_ORIGINS=http://127.0.0.1:8080,https://dev.example.test`，使用精确的协议、主机、非默认端口，不带末尾斜杠或路径。
 - 支持 HTTP(S) 文本和 JSON，域名优先使用 IPv4（当前只查询 A 记录）。不自动跟随重定向。请求配置上限 1 MB，响应上限 5 MB，超时 30 秒。暂不支持脚本、二进制响应下载、gRPC 和 WebSocket。
 

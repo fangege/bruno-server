@@ -5,7 +5,7 @@ type Rows = Data['vars'];
 let key: Buffer | undefined;
 function master(create: boolean) {
   if (key) return key;
-  const file = new URL('./.bruno-key', import.meta.url);
+  const file = process.env.BRUNO_KEY_FILE || new URL('./.bruno-key', import.meta.url);
   let encoded = process.env.BRUNO_SECRET_KEY;
   if (!encoded) {
     try {

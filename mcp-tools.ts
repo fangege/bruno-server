@@ -1,3 +1,4 @@
+import { webAuth } from './access.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { data, empty, id, save, rows, type Item, type HistoryEntry } from './model.ts';
@@ -21,7 +22,10 @@ export function createBrunoMcp(port: number) {
     const timeout = AbortSignal.timeout(path === 'send' ? 35000 : 10000);
     const response = await fetch('http://127.0.0.1:' + port + '/api/' + path, {
       method,
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.BRUNO_WEB_PASSWORD ? { Authorization: webAuth(process.env.BRUNO_WEB_PASSWORD) } : {}),
+      },
       body: JSON.stringify(body),
       redirect: 'error',
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,

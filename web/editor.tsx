@@ -1,3 +1,4 @@
+import { copyText } from './browser.ts';
 import { JsonEditor } from './json.tsx';
 export type Attachment = { name: string; file: File };
 import { Field, Layers } from './variables.tsx';
@@ -393,7 +394,7 @@ export function Editor({
                 <button
                   title="复制"
                   onClick={async () => {
-                    await navigator.clipboard.writeText(content);
+                    await copyText(content);
                     copy(true);
                     setTimeout(() => copy(false), 1500);
                   }}

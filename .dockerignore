@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!build.mjs
+!*.ts
+!schema.sql
+!web/
+!web/**

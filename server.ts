@@ -1,3 +1,4 @@
+import { webAccess } from './access.ts';
 import { mountMcp } from './mcp-http.ts';
 import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
 import { jarFor, cookieInput, cookies } from './cookies.ts';
@@ -25,20 +26,24 @@ const port = z.coerce
   .min(1)
   .max(65535)
   .parse(env.PORT || 3100);
-const host = z.enum(['127.0.0.1', '0.0.0.0']).parse(env.BRUNO_MCP_HOST || '127.0.0.1');
+const host = z
+  .enum(['127.0.0.1', '0.0.0.0'])
+  .parse(env.BRUNO_MCP_HOST || (env.BRUNO_WEB_ORIGIN ? '0.0.0.0' : '127.0.0.1'));
 const origins = ['localhost', '127.0.0.1'].map((host) => 'http://' + host + ':' + port);
 const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((x) => x.trim());
 const app = express();
 app.disable('x-powered-by');
+app.get('/healthz', async (_, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ ok: false });
+  }
+});
 mountMcp(app, port, origins);
+app.use(webAccess(origins, env.BRUNO_WEB_ORIGIN, env.BRUNO_WEB_PASSWORD));
 app.use((req, res, next) => {
-  if (
-    req.socket.remoteAddress !== '127.0.0.1' ||
-    !origins.includes('http://' + req.headers.host) ||
-    (req.headers.origin && !origins.includes(req.headers.origin)) ||
-    (req.headers['sec-fetch-site'] === 'cross-site' && req.path.startsWith('/api/'))
-  )
-    return res.sendStatus(403);
   if (!['GET', 'HEAD'].includes(req.method) && !req.is('application/json')) return res.sendStatus(415);
   res
     .set('X-Content-Type-Options', 'nosniff')
@@ -253,7 +258,7 @@ const onError: express.ErrorRequestHandler = (error, _req, res, _next) => {
 };
 app.use(onError);
 app.listen(port, host, () => {
-  console.log('Bruno Web ' + origins[1]);
+  console.log('Bruno Web ' + (env.BRUNO_WEB_ORIGIN || origins[1]));
   console.log(
     'MCP http://' +
       host +

@@ -66,7 +66,7 @@ export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
     if (pos === null) return;
     const close = (event: Event) => {
       if (event.target === ref.current || event.target === mirror.current) return;
-      if (!(event.target instanceof Element && event.target.closest('.suggest'))) setPos(null);
+      if (event.target instanceof Node && event.target.contains(ref.current)) setPos(null);
     };
     window.addEventListener('scroll', close, true);
     return () => window.removeEventListener('scroll', close, true);

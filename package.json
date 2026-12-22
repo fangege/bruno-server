@@ -7,7 +7,7 @@
     "start": "node build.mjs && node --env-file-if-exists=.env.local server.ts",
     "check": "tsc",
     "mcp": "node mcp.ts",
-    "test": "node --test database.test.mjs variables.test.mjs features.test.mjs mcp-http.test.mjs && node build.mjs && node smoke.mjs"
+    "test": "node --test database.test.mjs variables.test.mjs features.test.mjs access.test.mjs mcp-http.test.mjs && node build.mjs && node smoke.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

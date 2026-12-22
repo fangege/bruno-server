@@ -14,7 +14,7 @@ BRUNO_MCP_HOST=0.0.0.0
 BRUNO_MCP_WRITE=1
 ```
 
-- 默认 BRUNO_MCP_HOST 为 127.0.0.1，改为 0.0.0.0 后可通过部署节点任意 IPv4 网卡上的可达地址连接。远程仅允许 /mcp，Web 页面和 /api 仍限回环地址。不要将本机无登录管理接口反向代理到外部。
+- 默认 BRUNO_MCP_HOST 为 127.0.0.1，改为 0.0.0.0 后可通过部署节点任意 IPv4 网卡上的可达地址连接。未配置 BRUNO_WEB_ORIGIN 时 Web 页面和 /api 限回环地址。Docker 部署使用独立 Web 密码和 MCP 令牌，详见 [部署说明](./README.md)。
 - 不设 BRUNO_MCP_TOKEN 时所有能访问该端口的 Agent 都有相同权限。只在可信网络内使用此方式，并限制防火墙来源。BRUNO_MCP_WRITE 默认 0，仅提供查询。设为 1 可创建、修改整个工作区。此项不会开启请求执行。
 - 如需共享凭据，在节点设置 BRUNO_MCP_TOKEN，客户端传 Authorization 请求头，值为 Bearer 加空格和令牌。跨不可信网络时使用 HTTPS，仅将 /mcp 路径转发到本机 3100 端口。已有 HTTPS 反向代理在同一节点时可保留默认回环监听。
 - 标准 Agent 通常不会发送 Origin。带 Origin 的客户端需要将其页面来源加入 BRUNO_MCP_ALLOWED_ORIGINS，例如 https://agent.example.org，可用英文逗号分隔，不能带路径。该项与请求代理的 ALLOWED_ORIGINS 不同。
@@ -35,7 +35,7 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 本地客户端也可继续使用 stdio 入口，直接调用本机 Web API，不需要 HTTP MCP 令牌。这是本机进程权限，不受远程访问设置限制。
 
 1. 在 bruno-server 目录安装依赖并运行 `npm start`。如果已经有最新的 Web 服务在运行，可跳过。
-2. 将 [JSON 示例](./mcp.example.json) 的 bruno 项合入支持 mcpServers 的客户端，或把 [TOML 示例](./mcp.example.toml) 合入使用 mcp_servers 的配置。示例使用本机路径，换机器时修改 args。若客户端找不到 node，请将 command 改为 node.exe 的绝对路径。无需把 .env.local 或数据库密码交给客户端。
+2. 将 [JSON 示例](./mcp.example.json) 的 bruno 项合入支持 mcpServers 的客户端，或把 [TOML 示例](./mcp.example.toml) 合入使用 mcp_servers 的配置。示例使用本机路径，换机器时修改 args。若客户端找不到 node，请将 command 改为 node.exe 的绝对路径。无需把 .env.local 或数据库密码交给客户端。开启 Web 密码后，独立 stdio 需要同名 BRUNO_WEB_PASSWORD 环境变量，推荐改用带 Bearer 令牌的 HTTP MCP。
 3. 重新连接客户端，查看工具列表。示例开启读写，不开启实际发送。去掉 BRUNO_MCP_WRITE 即为只读。客户端应直接调用 node，避免 npm 输出干扰 stdio。
 4. 可对 Agent 说“列出 Bruno 集合，在我指定的集合下创建一个 GET 请求，地址用 {{baseUrl}}/health，只保存，不发送”。在 Web 端先保存已有草稿，再点击集合侧栏刷新查看。
 

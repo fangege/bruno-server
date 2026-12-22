@@ -45,6 +45,8 @@ const server = spawn(process.execPath, ['--env-file-if-exists=.env.local', 'serv
   env: {
     ...process.env,
     PORT: '3197',
+    BRUNO_WEB_ORIGIN: '',
+    BRUNO_WEB_PASSWORD: '',
     ALLOWED_ORIGINS: target,
     BRUNO_MCP_HOST: '127.0.0.1',
     BRUNO_MCP_WRITE: '1',
