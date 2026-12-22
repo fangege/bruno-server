@@ -122,13 +122,15 @@ export function prepare(input: Data, layers: Data['vars'][], files: Upload[] = [
   return { url, body, headers, method: input.method };
 }
 
+export class TargetDenied extends Problem {}
+
 export async function execute(config: ReturnType<typeof prepare>, signal: AbortSignal, allowed: string[]) {
   const { url, headers, body, method } = config;
   const start = performance.now();
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const address = isIP(host) ? host : (await lookup(host, { family: 4 })).address;
   if (ipaddr.process(address).range() !== 'unicast' && !allowed.includes(url.origin))
-    throw new Problem('内网和本机目标需先加入 ALLOWED_ORIGINS');
+    throw new TargetDenied('内网和本机目标需先加入 ALLOWED_ORIGINS');
   const client = url.protocol === 'https:' ? https : http;
   // Pin the validated address, preserving the original hostname for TLS and Host.
   const res = await new Promise<http.IncomingMessage>((resolve, reject) => {

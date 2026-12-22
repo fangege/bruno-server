@@ -76,11 +76,8 @@ export async function testMcp(parent, target, tree) {
     assert.equal(saved.data.form[0].value, 'private-form');
     assert.equal(saved.data.url, target + '/changed');
   });
-  const env = { BRUNO_MCP_RUN: request.id + ':2:0', BRUNO_MCP_ORIGIN: target };
+  const env = { BRUNO_MCP_RUN: request.id + ':2:0' };
   const args = { requestId: request.id, version: 2 };
-  await session({ ...env, BRUNO_MCP_ORIGIN: 'https://example.org' }, async (call) =>
-    call('bruno_run', args, true),
-  );
   await session(env, async (call) => {
     await call('bruno_run', { ...args, version: 1 }, true);
     const response = await call('bruno_run', args);
@@ -105,7 +102,7 @@ export async function testMcp(parent, target, tree) {
     assert.equal((await call('bruno_history', { requestId: request.id }))[0].status, 200);
   });
   console.log(
-    'PASS: MCP stdio discovery, read/write, redaction, partial patch, version, origin, send and history',
+    'PASS: MCP stdio discovery, read/write, redaction, partial patch, version, send and history',
   );
 }
 
@@ -358,7 +355,7 @@ async function testSuite(target) {
     await session(write, async (call) => {
       collection = await call('bruno_create', { kind: 'collection', name: 'Suite-' + crypto.randomUUID() });
     });
-    const access = { ...write, BRUNO_MCP_SCOPES: '1:' + collection.id + ':0', BRUNO_MCP_ORIGIN: target };
+    const access = { ...write, BRUNO_MCP_SCOPES: '1:' + collection.id + ':0' };
     await session(access, async (call, tools) => {
       assert.ok(tools.includes('bruno_run_collection'));
       const folder = await call('bruno_create', { kind: 'folder', parent_id: collection.id, name: 'Tests' });
@@ -449,7 +446,7 @@ async function testSuite(target) {
       const changed = await call('bruno_manage_scripts', {
         id: req.id,
         version: deleted.version,
-        preRequest: "req.setUrl('https://example.org/blocked')",
+        preRequest: "req.setUrl('http://127.0.0.1:1/blocked')",
       });
       const blocked = await call('bruno_run_request', { ...key, version: changed.version });
       assert.equal(blocked.results[0].error, 'origin_denied');
@@ -504,8 +501,7 @@ async function testRemoteScope(access, args, collectionId) {
     process.env.BRUNO_MCP_EXECUTE = '0';
     assert.equal((await client.listTools()).tools.length, 17);
     process.env.BRUNO_MCP_EXECUTE = '1';
-    delete process.env.BRUNO_MCP_ORIGIN;
-    assert.throws(() => mountMcp(express(), 3197, []), /BRUNO_MCP_ORIGIN/);
+    assert.doesNotThrow(() => mountMcp(express(), 3197, []));
     console.log('PASS: remote collection and global execution, denial, config and discovery');
   } finally {
     process.env = saved;

@@ -13,7 +13,7 @@ import { saveModule } from './js-files.ts';
 import { moduleFiles, moduleVersions } from './variables.ts';
 import { layersFor, parentsFor, hasScripts } from './variables.ts';
 import { examples, rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
-import { execute, prepare } from './execute.ts';
+import { execute, prepare, TargetDenied } from './execute.ts';
 
 import { databaseConfig } from './database.ts';
 
@@ -284,7 +284,7 @@ app.post(['/api/send', '/api/test-send'], async (req, res) => {
     .union([
       base.extend({
         storedVersion: id,
-        expectedOrigin: z.string(),
+        expectedOrigin: z.string().optional(),
         expectedCode: z.union([z.number(), z.string()]).optional(),
       }),
       base.extend({
@@ -351,7 +351,6 @@ app.post(['/api/send', '/api/test-send'], async (req, res) => {
     const cookie = await jar.header(config.url.href);
     if (cookie) config.headers.cookie = cookie;
   }
-  if (req.path === '/api/test-send' && !v.expectedOrigin) throw new Problem('需要目标来源');
   if (v.expectedOrigin !== undefined && config.url.origin !== v.expectedOrigin)
     return res.status(403).json({ error: '目标来源不匹配' });
   const controller = new AbortController();
@@ -397,6 +396,8 @@ app.post(['/api/send', '/api/test-send'], async (req, res) => {
 const onError: express.ErrorRequestHandler = (error, _req, res, _next) => {
   if (error instanceof z.ZodError) return res.status(400).json({ error: '参数有误，请检查名称及请求配置' });
   if (error instanceof BatchConflict) return res.status(409).json({ error: error.message });
+  if (error instanceof TargetDenied && _req.path === '/api/test-send')
+    return res.status(403).json({ error: error.message });
   if (error instanceof Problem) return res.status(400).json({ error: error.message });
   if (error.code === 'ER_DUP_ENTRY') return res.status(409).json({ error: '名称已存在' });
   if (error.status === 413) return res.status(413).json({ error: '请求超过大小限制' });

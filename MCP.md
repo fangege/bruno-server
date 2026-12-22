@@ -43,7 +43,7 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 
 用 `bruno_list_workspaces` 查询工作区。可写时支持 `bruno_create_workspace`，例如 `{"name":"首页业务"}`。将返回的 id 作为后续数据调用的顶层 workspaceId。一次批量操作只能针对一个工作区，预览和提交必须指定相同的 ID。例如用 `bruno_list` 查询 `{"workspaceId":2,"parent_id":null}`。
 
-工作区选择独立于 Web 标签页。省略 workspaceId 仍访问默认工作区 1，指定无效 ID 会失败。共享令牌允许选择任意工作区，执行请求仍需满足原有版本、环境和来源许可。
+工作区选择独立于 Web 标签页。省略 workspaceId 仍访问默认工作区 1，指定无效 ID 会失败。共享令牌允许选择任意工作区，执行请求仍需通过版本、环境和出站检查。
 
 ## 工具
 
@@ -107,15 +107,15 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 ```dotenv
 BRUNO_MCP_WRITE=1
 BRUNO_MCP_EXECUTE=1
-BRUNO_MCP_ORIGIN=https://test.example.org
 BRUNO_MCP_READ_CODE=0
 ```
 
-运行 `docker compose up -d --build --force-recreate --wait`，重新连接 Agent。上面的配置会提供 22 个工具。BRUNO_MCP_ORIGIN 填写待测业务服务的来源。
+运行 `docker compose up -d --build --force-recreate --wait`，重新连接 Agent。上面的配置会提供 22 个工具。
 
-- BRUNO_MCP_EXECUTE=1 允许所有能访问 MCP 的客户端执行所有工作区中现有和新建的集合、请求、脚本及示例，可使用集合所属的任何环境。此时 SCOPES 不会缩小执行范围。必须配置 BRUNO_MCP_ORIGIN。
+- BRUNO_MCP_EXECUTE=1 允许所有能访问 MCP 的客户端执行所有工作区中现有和新建的集合、请求、脚本及示例，可使用集合所属的任何环境。此时 SCOPES 不会缩小执行范围。
 - 只想授权指定集合和环境时，保持 BRUNO_MCP_EXECUTE=0，使用 BRUNO_MCP_SCOPES=1:12:7。多种授权同时配置时取并集。BRUNO_MCP_EXECUTE=0 仅关闭全局执行，完全停用执行还需清空 BRUNO_MCP_SCOPES 和 BRUNO_MCP_RUN。
-- SCOPES 按 **工作区 ID:集合 ID:环境 ID** 授权，英文逗号分隔。0 环境表示不选环境。没有通配符。只给可信测试集合授权，许可涵盖该集合未来新增的请求、脚本和示例。脚本可能修改请求和路径，解析后的目标必须匹配 ORIGIN（单个协议、域名和端口，不含路径）。私网还须配置 ALLOWED_ORIGINS。默认不开启执行。
+- SCOPES 按 **工作区 ID:集合 ID:环境 ID** 授权，英文逗号分隔。0 环境表示不选环境。没有通配符。只给可信测试集合授权，许可涵盖该集合未来新增的请求、脚本和示例。默认不开启执行。
+- MCP 与 Web 使用相同的出站规则。执行时采用变量和脚本处理后的 URL，允许访问多个公网服务。内网和本机目标须将来源加入 ALLOWED_ORIGINS，多个来源用英文逗号分隔。升级后不再限制单一公网目标，请仅向可信客户端授予执行权限，必要时通过网络出口限制可访问的服务。
 - EXECUTE 和 SCOPES 仅限制执行，WRITE 仍是跨工作区的写权限，包括修改脚本和删除示例或 JS 文件。READ_CODE=1 会向有读取权限的客户端提供各工作区脚本和 JS 源码，请勿在源码中填写凭据。默认 bruno_get、bruno_list_examples 只给出代码是否存在及字段摘要。未配置令牌的远程 MCP 不能区分客户端，部署时请限制访问来源并配置 BRUNO_MCP_TOKEN。
 - 旧版 BRUNO_MCP_RUN 和 bruno_run、bruno_batch_run 保留。精确授权项只允许无脚本的基础请求，不授权示例、公共模块或父级脚本。新版工具执行前校验全批权限，发送时校验请求、父级、变量和模块版本。新旧客户端和服务应一起升级。
 
@@ -150,18 +150,17 @@ BRUNO_MCP_READ_CODE=0
 
 ## 可选发送
 
-HTTP 模式在服务端、stdio 模式在客户端的 env 中同时配置以下两项，重连后生效。
+HTTP 模式在服务端、stdio 模式在客户端的 env 中配置以下执行清单，重连后生效。
 
 ```text
 BRUNO_MCP_RUN=42:3:7,51:1:0
-BRUNO_MCP_ORIGIN=https://api.example.com
 ```
 
 每项按请求 ID、请求版本、环境 ID 排列，环境 0 表示不使用集合环境。示例可调用 `bruno_run` 并传入 `{"requestId":42,"version":3,"environmentId":7}`。目标来源是解析变量后的协议、主机和非默认端口，不带路径或尾斜杠。私网目标还需要 Web 服务本身的 ALLOWED_ORIGINS 许可。不自动跟随跳转。修改请求会增加版本，需要重新授权。环境和上级变量的值不随请求版本冻结，可能改变路径、参数或身份，执行前应核对。建议执行客户端关闭写入，并由客户端确认每次发送。
 
 ### 批量测试
 
-`bruno_batch_run` 与 `bruno_run` 共用 BRUNO_MCP_RUN 和 BRUNO_MCP_ORIGIN 的许可。只有配置执行清单后才注册。每批 1–20 项，发送前统一核对授权组合、请求版本和环境归属，发送时逐项检查实际来源和最新请求版本。
+`bruno_batch_run` 与 `bruno_run` 共用 BRUNO_MCP_RUN 的许可。只有配置执行清单后才注册。每批 1–20 项，发送前统一核对授权组合、请求版本和环境归属，发送时逐项检查实际来源和最新请求版本。
 
 ```json
 {

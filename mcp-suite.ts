@@ -67,7 +67,6 @@ export async function suite(
   opts: Options,
   signal: AbortSignal,
   grants: { executeAll: boolean; scopes: Set<string>; runs: Set<string> },
-  origin: string,
 ) {
   const ws = opts.workspaceId;
   const list = await api<Item[]>(ws, 'tree');
@@ -183,7 +182,6 @@ export async function suite(
         {
           requestId: node.id,
           expectedVersion: node.version,
-          expectedOrigin: origin,
           environmentId: envId || null,
           expectedEnvironmentVersion: environment?.version,
           expectedGlobalsVersion: globals.version,
