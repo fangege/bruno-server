@@ -104,10 +104,40 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 
 在可信测试节点的 .env 中设置 `BRUNO_MCP_DEBUG=1`，执行 `docker compose up -d --build --force-recreate --wait` 后让 Agent 重新连接。stdio 模式在客户端启动 MCP 进程的 env 中设置该变量。默认值为 0。
 
-- 开启后提供全部 24 个工具，允许跨工作区读写、读取脚本和 JS 源码、执行用例和重跑失败项。无需另设 WRITE、READ_CODE、EXECUTE、SCOPES 或 RUN。原来的集合和版本授权清单在此模式下不限制执行。
+- 开启后提供全部 26 个工具，允许跨工作区读写、读取脚本和 JS 源码、执行用例和重跑失败项。无需另设 WRITE、READ_CODE、EXECUTE、SCOPES 或 RUN。原来的集合和版本授权清单在此模式下不限制执行。
 - 所有接入此节点的客户端共享这些权限。脚本源码可能包含凭据，已保存的请求也可能使用真实身份。请只在可信测试环境启用。HTTP 令牌与来源检查、内网目标 ALLOWED_ORIGINS、敏感值脱敏、数据版本检查和脚本沙箱保持生效。
-- 带脚本的请求和 Example 使用 bruno_run_request 或 bruno_run_examples。旧版 bruno_run 和 bruno_batch_run 仍只执行无脚本的基础请求。调试模式不会额外返回原始响应、密钥或请求正文。
-- 设置 `BRUNO_MCP_DEBUG=0` 并重新创建容器即可恢复常规配置。如需恢复只读，请同时关闭 WRITE、EXECUTE、READ_CODE，清空 SCOPES 和 RUN。
+- 带脚本的请求和 Example 使用 bruno_run_request 或 bruno_run_examples。旧版 bruno_run 和 bruno_batch_run 仍只执行无脚本的基础请求。执行工具不返回原始响应。工作区导出工具可以读取请求正文。
+- 设置 `BRUNO_MCP_DEBUG=0` 并重新创建容器即可恢复常规配置。如需恢复只读摘要，请同时关闭 WRITE、EXECUTE、READ_CODE、SNAPSHOT，清空 SCOPES 和 RUN。
+
+## 工作区导出与新建导入
+
+适用于 AI 把原工作区导出为 JSON，按需求修改副本，再导入为独立的新工作区。导入只接受未占用的新名称，不更新、覆盖或合并已有工作区。设置 BRUNO_MCP_SNAPSHOT=1 开启导出，导入还需 BRUNO_MCP_WRITE=1。BRUNO_MCP_DEBUG=1 同时开启两者。仅向可信 Agent 开放，快照不要自动提交到公开仓库。
+
+1. 用 bruno_list_workspaces 确认源工作区。调用 bruno_export_workspace，传 `{"workspaceId":5}`。保存返回的 JSON。若使用 limit 和 offset 分页，按 nextOffset 翻页至 null，按顺序合并所有 items，最终 offset 设为 0，nextOffset 设为 null。分页期间避免其他人改动源工作区。
+2. 在副本上编辑，保留完整的 globals、items、节点 id 和 parent_id。删去的项不会出现在新工作区。新增节点可省略 id，用 ref 和 parentRef 建立层级。Example 使用 UUID。节点按数组顺序排列，同一父级内顺序有效。
+3. 调用 bruno_import_workspace，传 newWorkspaceName 和完整 snapshot 对象，默认 dryRun=true。核对 counts 和 redacted 后，用相同输入加 dryRun=false 提交。成功返回新 workspaceId，用该 ID 回读。失败则事务回滚。重名或提交结果不明时先重新查询，不自动改名重试。
+
+下面是预览示例。实际使用时将 snapshot 替换为修改后的完整对象。
+
+```json
+{
+  "newWorkspaceName": "接口测试 - 第二版",
+  "dryRun": true,
+  "snapshot": {
+    "format": "bruno-workspace-v1",
+    "workspaceId": 5,
+    "globals": {"version": 1, "vars": []},
+    "items": [
+      {"ref":"root","kind":"collection","name":"示例集合","data":{}},
+      {"parentRef":"root","kind":"request","name":"服务状态","data":{"method":"GET","url":"https://example.org/healthz"}}
+    ]
+  }
+}
+```
+
+- snapshot.workspaceId 仅记录来源。新工作区、节点均分配新 ID，版本从 1 开始。无需访问原工作区即可导入。导入不会执行脚本或发送请求。
+- 加密变量、认证口令和常见敏感字段的字面值在导出时替换为 `<bruno:redacted>`。导入后对应值清空，受保护的变量和键值行停用，需在 Web 中重新配置。变量引用保留。URL、正文、脚本、自定义字段仍可能包含明文，请先核对。
+- 不包含历史、测试报告、Cookie 存储、文件附件、运行时变量或未保存草稿。单次导入请求上限 12 MB，请勿分批创建同一工作区。
 
 ## 自动化测试
 

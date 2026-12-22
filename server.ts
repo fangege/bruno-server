@@ -1,3 +1,4 @@
+import { workspaceSnapshot } from './workspace-snapshot.ts';
 import { mountReports } from './test-reports.ts';
 import { mountWorkspaces, migrateWorkspaces } from './workspaces.ts';
 import { applyBatch, checkParent, BatchConflict } from './batch.ts';
@@ -72,6 +73,9 @@ app.post('/api/import', express.json({ limit: '12mb' }), async (req, res) => {
   const { importCollection } = await import('./imports.ts');
   await importCollection(pool, req.body, res.locals.workspaceId);
   res.json({ ok: true });
+});
+app.post('/api/workspace-snapshot', express.json({ limit: '12mb' }), async (req, res) => {
+  res.json(await workspaceSnapshot(pool, res.locals.workspaceId, req.body));
 });
 app.use(express.json({ limit: '1mb' }));
 mountReports(app, pool);

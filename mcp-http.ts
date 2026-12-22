@@ -38,7 +38,8 @@ export function mountMcp(app: express.Express, port: number, localOrigins: strin
     if (!req.is('application/json')) return res.sendStatus(415);
     next();
   });
-  app.post('/mcp', express.json({ limit: '1mb', strict: false }), async (req, res) => {
+  const snapshots = process.env.BRUNO_MCP_DEBUG === '1' || process.env.BRUNO_MCP_SNAPSHOT === '1';
+  app.post('/mcp', express.json({ limit: snapshots ? '12mb' : '1mb', strict: false }), async (req, res) => {
     // New server per POST: stateless transports must not share request IDs across agents.
     const server = createBrunoMcp(port);
     const transport = new StreamableHTTPServerTransport({

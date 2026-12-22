@@ -39,9 +39,8 @@ export function createBrunoMcp(port: number) {
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<T> {
-    const timeout = AbortSignal.timeout(
-      path === 'send' || path === 'test-send' || path === 'batch' ? 35000 : 10000,
-    );
+    const longRequest = ['send', 'test-send', 'batch', 'workspace-snapshot'].includes(path);
+    const timeout = AbortSignal.timeout(longRequest ? 35000 : 10000);
     const response = await fetch('http://127.0.0.1:' + port + '/api/' + path, {
       method,
       headers: {
@@ -54,7 +53,8 @@ export function createBrunoMcp(port: number) {
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
     if (!response.ok && path === 'test-send') throw new ToolError('HTTP ' + response.status);
-    if (!response.ok && (path === 'batch' || path === 'workspaces') && [400, 409].includes(response.status)) {
+    if (!response.ok && ['batch', 'workspace-snapshot', 'workspaces'].includes(path) &&
+        [400, 409].includes(response.status)) {
       const payload = await response.json();
       throw new ToolError(payload.error);
     }
@@ -467,6 +467,39 @@ export function createBrunoMcp(port: number) {
           );
         }),
     );
+  }
+  if (debug || process.env.BRUNO_MCP_SNAPSHOT === '1') {
+    server.registerTool(
+      'bruno_export_workspace',
+      {
+        description:
+          '导出工作区 JSON，含脚本、URL、正文和示例，可能含敏感业务内容。支持 offset、limit 分页。导入只能新建工作区，脱敏字段不会复制。',
+        annotations: read,
+        inputSchema: {
+          workspaceId: id,
+          offset: z.number().int().nonnegative().optional(),
+          limit: id.optional(),
+        },
+      },
+      async ({ workspaceId, ...page }, { signal }) =>
+        result(() => api(workspaceId, 'workspace-snapshot', 'POST', { action: 'export', ...page }, signal)),
+    );
+    if (writable)
+      server.registerTool(
+        'bruno_import_workspace',
+        {
+          description:
+            '仅创建全新的工作区。必须指定未使用的 newWorkspaceName 和完整 snapshot，保留原节点 ID 以重建层级。默认 dryRun 预览，false 才创建。脱敏值不会复制，不覆盖任何已有工作区。',
+          annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+          inputSchema: {
+            newWorkspaceName: z.string().trim().min(1).max(100),
+            snapshot: z.record(z.string(), z.unknown()),
+            dryRun: z.boolean().default(true),
+          },
+        },
+        async (input, { signal }) =>
+          result(() => api(1, 'workspace-snapshot', 'POST', { action: 'import', ...input }, signal)),
+      );
   }
   if (enabled) {
     const annotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };

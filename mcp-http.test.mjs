@@ -38,7 +38,7 @@ test('HTTP MCP token protects tool discovery; read-only exposes no writes', asyn
     ]);
     process.env.BRUNO_MCP_DEBUG = '1';
     assert.equal((await fetch(url, { method: 'POST' })).status, 401);
-    assert.equal((await client.listTools()).tools.length, 24);
+    assert.equal((await client.listTools()).tools.length, 26);
     delete process.env.BRUNO_MCP_DEBUG;
   } finally {
     await client.close();

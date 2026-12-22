@@ -79,7 +79,7 @@ export async function testMcp(parent, target, tree) {
   const env = { BRUNO_MCP_RUN: request.id + ':2:0' };
   const args = { requestId: request.id, version: 2 };
   await session({ BRUNO_MCP_DEBUG: '1' }, async (call, tools) => {
-    assert.equal(tools.length, 24);
+    assert.equal(tools.length, 26);
     assert.ok(tools.includes('bruno_create') && tools.includes('bruno_run_collection'));
     assert.ok(!JSON.stringify(await call('bruno_get', { id: request.id })).includes('private-'));
     await call('bruno_run', { ...args, version: 1 }, true);
@@ -326,6 +326,70 @@ export async function testWorkspaces(page, root, parent, target) {
       assert.equal((await call('bruno_history', params))[0].request_id, requestId);
       assert.equal((await call('bruno_history', { requestId })).length, 0);
     });
+    const workspaceId = id;
+    await session({ BRUNO_MCP_SNAPSHOT: '1' }, async (call, tools) => {
+      assert.ok(tools.includes('bruno_export_workspace') && !tools.includes('bruno_import_workspace'));
+      const page = await call('bruno_export_workspace', { workspaceId, limit: 1 });
+      assert.equal(page.nextOffset, 1);
+    });
+    await session({ BRUNO_MCP_DEBUG: '1' }, async (call) => {
+      const read = () => call('bruno_export_workspace', { workspaceId });
+      const newWorkspaceName = name + '-copy';
+      const write = (snapshot, dryRun, fail = false) =>
+        call('bruno_import_workspace', { newWorkspaceName, snapshot, dryRun }, fail);
+      const initial = await read();
+      const ping = initial.items.find((n) => n.kind === 'request');
+      const root = initial.items.find((n) => n.kind === 'collection');
+      await request(id, 'nodes/' + ping.id, 'PUT', {
+        name: ping.name,
+        version: ping.version,
+        data: {
+          ...ping.data,
+          headers: [{ name: 'Authorization', enabled: true, value: 'demo-private' }],
+          vars: [{ name: 'hidden', secret: true, enabled: true, value: 'demo-private' }],
+          tests: "test('ok',()=>expect(true).to.equal(true))",
+        },
+      });
+      const snapshot = await read();
+      assert.ok(!JSON.stringify(snapshot).includes('demo-private'));
+      const before = structuredClone(snapshot);
+      const item = snapshot.items.find((n) => n.id === ping.id);
+      item.data.url = '{{workspaceUrl}}/modified';
+      item.data.examples = [
+        { id: crypto.randomUUID(), name: 'JSON', headers: [], mode: 'json', body: '{}', tests: '// example' },
+      ];
+      snapshot.globals.vars.push({ name: 'region', enabled: true, value: 'demo' });
+      snapshot.items.push(
+        { ref: 'dir', name: 'New folder', parent_id: root.id, kind: 'folder', data: {} },
+        { name: 'helper.js', parentRef: 'dir', kind: 'js', data: { body: 'exports.ok=true;', mode: 'text' } },
+      );
+      snapshot.items.reverse();
+      const plan = await write(snapshot);
+      assert.equal(plan.dryRun, true);
+      assert.equal(plan.counts.examples, 1);
+      assert.equal(plan.redacted, 2);
+      assert.ok(!(await list()).some(w=>w.name===newWorkspaceName));
+      await write({...snapshot, nextOffset: 3},false,true);
+      await write({...snapshot, items:[...snapshot.items,ping]},false,true);
+      await write({...snapshot, items:[item]},false,true);
+      assert.ok(!(await list()).some(w=>w.name===newWorkspaceName));
+      const created = await write(snapshot,false);
+      assert.ok(created.workspaceId && created.workspaceId!==id);
+      await write(snapshot,false,true);
+      const saved=await call('bruno_export_workspace',{workspaceId:created.workspaceId});
+      assert.equal(saved.items.length,4);
+      assert.ok(saved.items.every(n=>n.version===1 && !before.items.some(old=>old.id===n.id)));
+      const edited=saved.items.find(n=>n.kind==='request');
+      assert.equal(edited.parent_id,saved.items.find(n=>n.kind==='collection').id);
+      assert.equal(saved.items.find(n=>n.kind==='js').parent_id,saved.items.find(n=>n.kind==='folder').id);
+      assert.equal(edited.data.examples[0].tests,'// example');
+      assert.equal(edited.data.url,item.data.url);
+      assert.equal(edited.data.headers[0].enabled,false);
+      assert.equal(edited.data.vars[0].enabled,false);
+      assert.ok(!JSON.stringify(saved).includes('demo-private'));
+      assert.deepEqual(await read(),before);
+      console.log('PASS: workspace export, preview, new-only import, duplicate rejection, remapping and redaction');
+    });
     const select = async (id) => {
       await trigger.click();
       await page
@@ -351,7 +415,7 @@ export async function testWorkspaces(page, root, parent, target) {
     );
   } finally {
     for (const w of await list())
-      if ([name, name + '-edit', name + '-agent'].includes(w.name))
+      if ([name, name + '-edit', name + '-agent', name + '-copy'].includes(w.name))
         await request(1, 'workspaces/' + w.id, 'DELETE', w);
   }
 }
@@ -515,7 +579,14 @@ async function testRemoteScope(access, args, collectionId) {
     process.env.BRUNO_MCP_WRITE = '0';
     process.env.BRUNO_MCP_READ_CODE = '0';
     process.env.BRUNO_MCP_DEBUG = '1';
-    assert.equal((await client.listTools()).tools.length, 24);
+    assert.equal((await client.listTools()).tools.length, 26);
+    const exported = await client.callTool({ name: 'bruno_export_workspace', arguments: { workspaceId: 1 } });
+    const snapshot = JSON.parse(exported.content[0].text);
+    assert.ok(snapshot.items.some(n=>n.id===args.requestId));
+    const preview = await client.callTool({
+      name: 'bruno_import_workspace', arguments: { newWorkspaceName: crypto.randomUUID(), snapshot },
+    });
+    assert.equal(JSON.parse(preview.content[0].text).dryRun, true);
     const samples = await client.callTool({
       name: 'bruno_list_examples',
       arguments: { requestId: args.requestId },

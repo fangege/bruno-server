@@ -2,17 +2,21 @@ import type { Pool, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { BatchConflict, checkParent } from './batch.ts';
 import { empty, Problem, type Item } from './model.ts';
 
+export function moduleName(input: string, body: string) {
+  const raw = input.trim();
+  const name = raw.endsWith('.js') ? raw : raw + '.js';
+  if (name.length > 255 || !name.slice(0, -3).trim() || /[\\/\x00-\x1f]/.test(name))
+    throw new Problem('请输入有效的 JS 文件名，不要包含路径');
+  if (body.length > 131072) throw new Problem('JS 文件最多 128K 字符');
+  return name;
+}
 export async function saveModule(
   pool: Pool,
   workspace: number,
   input: Pick<Item, 'name' | 'data' | 'parent_id'>,
   previous?: Item,
 ) {
-  const raw = input.name.trim();
-  const name = raw.endsWith('.js') ? raw : raw + '.js';
-  if (name.length > 255 || !name.slice(0, -3).trim() || /[\\/\x00-\x1f]/.test(name))
-    throw new Problem('请输入有效的 JS 文件名，不要包含路径');
-  if (input.data.body.length > 131072) throw new Problem('JS 文件最多 128K 字符');
+  const name = moduleName(input.name, input.data.body);
   const data = { ...empty, mode: 'text', body: input.data.body };
   const conn = await pool.getConnection();
   try {
