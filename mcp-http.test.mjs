@@ -8,6 +8,7 @@ import { mountMcp } from './mcp-http.ts';
 
 test('HTTP MCP token protects tool discovery; read-only exposes no writes', async () => {
   process.env.BRUNO_MCP_TOKEN = 'local-test';
+  process.env.BRUNO_MCP_DEBUG = '0';
   process.env.BRUNO_MCP_WRITE = '0';
   process.env.BRUNO_MCP_RUN = '';
   const app = express();
@@ -35,6 +36,10 @@ test('HTTP MCP token protects tool discovery; read-only exposes no writes', asyn
       'bruno_list_test_runs',
       'bruno_list_workspaces',
     ]);
+    process.env.BRUNO_MCP_DEBUG = '1';
+    assert.equal((await fetch(url, { method: 'POST' })).status, 401);
+    assert.equal((await client.listTools()).tools.length, 24);
+    delete process.env.BRUNO_MCP_DEBUG;
   } finally {
     await client.close();
     listener.close();

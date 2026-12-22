@@ -413,7 +413,9 @@ app.listen(port, host, () => {
       ':' +
       port +
       '/mcp (' +
-      (env.BRUNO_MCP_WRITE === '1' ? 'read/write' : 'read-only') +
+      (env.BRUNO_MCP_DEBUG === '1'
+        ? 'DEBUG: all tools, all workspaces, script source visible'
+        : env.BRUNO_MCP_WRITE === '1' ? 'read/write' : 'read-only') +
       (env.BRUNO_MCP_TOKEN ? ', bearer token' : ', no token') +
       ')',
   );

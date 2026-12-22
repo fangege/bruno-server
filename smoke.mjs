@@ -57,6 +57,7 @@ const startServer = (port) =>
       BRUNO_WEB_PASSWORD: '',
       ALLOWED_ORIGINS: target,
       BRUNO_MCP_HOST: '127.0.0.1',
+      BRUNO_MCP_DEBUG: '0',
       BRUNO_MCP_WRITE: '1',
       BRUNO_MCP_TOKEN: '',
       BRUNO_MCP_RUN: '',

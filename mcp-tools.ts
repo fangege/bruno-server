@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { empty, id, save, rows, type Item, type HistoryEntry } from './model.ts';
 
 export function createBrunoMcp(port: number) {
-  const writable = process.env.BRUNO_MCP_WRITE === '1';
+  const debug = process.env.BRUNO_MCP_DEBUG === '1';
+  const writable = debug || process.env.BRUNO_MCP_WRITE === '1';
   const runs = new Set(
     (process.env.BRUNO_MCP_RUN ?? '')
       .split(',')
@@ -25,8 +26,8 @@ export function createBrunoMcp(port: number) {
   );
   if ([...scopes].some((v) => !/^\d+:\d+:\d+$/.test(v)))
     throw Error('BRUNO_MCP_SCOPES 格式为 workspaceId:collectionId:environmentId');
-  const readCode = process.env.BRUNO_MCP_READ_CODE === '1';
-  const executeAll = process.env.BRUNO_MCP_EXECUTE === '1';
+  const readCode = debug || process.env.BRUNO_MCP_READ_CODE === '1';
+  const executeAll = debug || process.env.BRUNO_MCP_EXECUTE === '1';
   const grants = { executeAll, scopes, runs };
   const enabled = executeAll || runs.size || scopes.size;
   const server = new McpServer({ name: 'bruno-web', version: '1.0.0' });
@@ -527,7 +528,7 @@ export function createBrunoMcp(port: number) {
         result(() => suite(api, { ...v, environmentId: 0 }, signal, grants)),
     );
   }
-  if (runs.size) {
+  if (debug || runs.size) {
     server.registerTool(
       'bruno_batch_run',
       {
@@ -544,7 +545,7 @@ export function createBrunoMcp(port: number) {
         result(async () => {
           const list = await tree(workspaceId);
           for (const t of cases) {
-            if (!runs.has([t.requestId, t.version, t.environmentId].join(':')))
+            if (!debug && !runs.has([t.requestId, t.version, t.environmentId].join(':')))
               throw new ToolError('有未授权的请求版本或环境，未执行本批次');
             const req = find(list, t.requestId, t.version);
             if (req.kind !== 'request') throw new ToolError('请选择请求');
@@ -622,7 +623,7 @@ export function createBrunoMcp(port: number) {
       },
       async ({ workspaceId, requestId, version, environmentId }, { signal }) =>
         result(async () => {
-          if (!runs.has([requestId, version, environmentId].join(':')))
+          if (!debug && !runs.has([requestId, version, environmentId].join(':')))
             throw new ToolError('此请求版本与环境组合未获授权');
           const request = find(await tree(workspaceId), requestId, version);
           if (request.kind !== 'request') throw new ToolError('请选择请求');

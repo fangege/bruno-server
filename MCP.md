@@ -100,6 +100,15 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 - `bruno_batch_create` 对同一父级、同一类型、同名的唯一条目返回 reuse，不更新内容。同名请求指定的方法不一致会报错。名称有歧义时先核对目录。
 - `bruno_sync` 预览返回 create、update 或 reuse。提交时给每个 update 项补上对应 id 和 version，防止覆盖并发编辑。重命名时从一开始就传 id 和 version。未提供的字段保留，params、headers、form 传入后整体替换，vars 按名称合并。不存在于清单中的记录保留。每批一个事务，失败整批回滚，超时先查再重试。
 
+## 调试模式
+
+在可信测试节点的 .env 中设置 `BRUNO_MCP_DEBUG=1`，执行 `docker compose up -d --build --force-recreate --wait` 后让 Agent 重新连接。stdio 模式在客户端启动 MCP 进程的 env 中设置该变量。默认值为 0。
+
+- 开启后提供全部 24 个工具，允许跨工作区读写、读取脚本和 JS 源码、执行用例和重跑失败项。无需另设 WRITE、READ_CODE、EXECUTE、SCOPES 或 RUN。原来的集合和版本授权清单在此模式下不限制执行。
+- 所有接入此节点的客户端共享这些权限。脚本源码可能包含凭据，已保存的请求也可能使用真实身份。请只在可信测试环境启用。HTTP 令牌与来源检查、内网目标 ALLOWED_ORIGINS、敏感值脱敏、数据版本检查和脚本沙箱保持生效。
+- 带脚本的请求和 Example 使用 bruno_run_request 或 bruno_run_examples。旧版 bruno_run 和 bruno_batch_run 仍只执行无脚本的基础请求。调试模式不会额外返回原始响应、密钥或请求正文。
+- 设置 `BRUNO_MCP_DEBUG=0` 并重新创建容器即可恢复常规配置。如需恢复只读，请同时关闭 WRITE、EXECUTE、READ_CODE，清空 SCOPES 和 RUN。
+
 ## 自动化测试
 
 远程 HTTP 模式在节点 .env 中配置并重建容器。stdio 模式给 MCP 进程设置相同变量并先运行 npm run build。服务启动会创建 bruno_test_runs 表。示例 ID 只用于演示，请先用 bruno_list_workspaces 和 bruno_list 查实际 ID。
@@ -160,7 +169,7 @@ BRUNO_MCP_RUN=42:3:7,51:1:0
 
 ### 批量测试
 
-`bruno_batch_run` 与 `bruno_run` 共用 BRUNO_MCP_RUN 的许可。只有配置执行清单后才注册。每批 1–20 项，发送前统一核对授权组合、请求版本和环境归属，发送时逐项检查实际来源和最新请求版本。
+`bruno_batch_run` 与 `bruno_run` 共用 BRUNO_MCP_RUN 的许可。常规模式下配置执行清单后才注册。每批 1–20 项，发送前统一核对授权组合、请求版本和环境归属，发送时逐项检查实际来源和最新请求版本。
 
 ```json
 {

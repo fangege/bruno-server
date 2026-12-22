@@ -78,6 +78,15 @@ export async function testMcp(parent, target, tree) {
   });
   const env = { BRUNO_MCP_RUN: request.id + ':2:0' };
   const args = { requestId: request.id, version: 2 };
+  await session({ BRUNO_MCP_DEBUG: '1' }, async (call, tools) => {
+    assert.equal(tools.length, 24);
+    assert.ok(tools.includes('bruno_create') && tools.includes('bruno_run_collection'));
+    assert.ok(!JSON.stringify(await call('bruno_get', { id: request.id })).includes('private-'));
+    await call('bruno_run', { ...args, version: 1 }, true);
+    assert.equal((await call('bruno_run', args)).status, 200);
+    assert.equal((await call('bruno_batch_run', { cases: [args] })).passed, 1);
+    console.log('PASS: stdio debug discovery, legacy execution, version checks and redaction');
+  });
   await session(env, async (call) => {
     await call('bruno_run', { ...args, version: 1 }, true);
     const response = await call('bruno_run', args);
@@ -502,6 +511,19 @@ async function testRemoteScope(access, args, collectionId) {
     assert.equal((await client.listTools()).tools.length, 17);
     process.env.BRUNO_MCP_EXECUTE = '1';
     assert.doesNotThrow(() => mountMcp(express(), 3197, []));
+    process.env.BRUNO_MCP_EXECUTE = '0';
+    process.env.BRUNO_MCP_WRITE = '0';
+    process.env.BRUNO_MCP_READ_CODE = '0';
+    process.env.BRUNO_MCP_DEBUG = '1';
+    assert.equal((await client.listTools()).tools.length, 24);
+    const samples = await client.callTool({
+      name: 'bruno_list_examples',
+      arguments: { requestId: args.requestId },
+    });
+    assert.equal(typeof JSON.parse(samples.content[0].text).examples[0].tests, 'string');
+    assert.equal(JSON.parse((await run()).content[0].text).passed, 2);
+    process.env.BRUNO_MCP_DEBUG = '0';
+    assert.equal((await client.listTools()).tools.length, 7);
     console.log('PASS: remote collection and global execution, denial, config and discovery');
   } finally {
     process.env = saved;

@@ -179,4 +179,6 @@ test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000)
 
 ## MCP
 
+需要临时使用所有 24 个工具时，可在可信测试节点开启 [MCP 调试模式](./MCP.md#调试模式)。
+
 外部 Agent 可通过 [Streamable HTTP 或本机 stdio](./MCP.md) 查询、创建、更新和按许可执行已保存的请求。节点设置 BRUNO_MCP_HOST=0.0.0.0 后，客户端连接 http://节点地址:3100/mcp。默认只读。
