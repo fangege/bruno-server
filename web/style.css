@@ -145,8 +145,41 @@ textarea {
 .search input {
   color: var(--fg);
 }
+.treeEntry {
+  --row-height: 27px;
+  position: relative;
+}
+.treeEntry:has(> .row + *)::after {
+  content: '';
+  position: absolute;
+  top: var(--row-height);
+  bottom: 0;
+  left: calc(var(--indent) + 16px);
+  width: 1px;
+  background: color-mix(in srgb, var(--fg) 14%, transparent);
+  pointer-events: none;
+}
+.treeEntry:hover::after,
+.treeEntry:focus-within::after {
+  background: color-mix(in srgb, var(--fg) 28%, transparent);
+}
+.treeFolder {
+  color: color-mix(in srgb, var(--muted) 75%, #7895ad);
+  width: 17px;
+  height: 17px;
+  margin-right: 2px;
+}
+.treeEntry > .row {
+  padding-left: calc(var(--indent) + 8px);
+}
+.treeEntry > .row[data-leaf] {
+  padding-left: calc(var(--indent) + 28px);
+}
+.treeEntry > .exampleRow {
+  padding-left: calc(var(--indent) + 44px);
+}
 .row {
-  height: 31px;
+  height: var(--row-height);
   padding-right: 5px;
   gap: 0;
 }
@@ -1134,7 +1167,7 @@ dialog.groupRun {
   font-size: 12px;
 }
 .exampleToggle {
-  padding: 0 2px;
+  padding: 0 4px 0 0;
 }
 .exampleRow small {
   border: 1px solid var(--muted);

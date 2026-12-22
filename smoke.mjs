@@ -95,6 +95,20 @@ try {
   await title(folder).hover();
   await title(folder).locator('..').getByTitle('新建请求').click();
   await create('Create order');
+  const folderButton = title(folder);
+  const guide = () => folderButton.evaluate((el) =>
+    getComputedStyle(el.closest('.treeEntry'), '::after').width,
+  );
+  assert.equal(await guide(), '1px');
+  assert.equal(await folderButton.locator('.treeFolder').count(), 1);
+  await folderButton.click();
+  assert.equal(await folderButton.getAttribute('aria-expanded'), 'false');
+  assert.equal(await page.locator('aside').getByTitle('Create order', { exact: true }).count(), 0);
+  await folderButton.click();
+  assert.equal(await folderButton.getAttribute('aria-expanded'), 'true');
+  await page.locator('aside').getByTitle('Create order', { exact: true }).waitFor();
+  if (process.env.BRUNO_LAYOUT_TEST === '1')
+    await page.locator('aside').screenshot({ path: 'node_modules/tree-check.png' });
   await page.getByLabel('环境', { exact: true }).selectOption('new');
   await input('Name').last().fill('baseUrl');
   await page.locator('dialog').getByPlaceholder('Value').first().fill(target);

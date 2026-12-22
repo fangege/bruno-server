@@ -15,6 +15,8 @@ import {
   IconMoon,
   IconPlus,
   IconFolderPlus,
+  IconFolderFilled,
+  IconFolderOpenFilled,
   IconChevronRight,
   IconChevronDown,
   IconDots,
@@ -686,7 +688,11 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           expanded = !!filter || !closed.includes(n.id);
         if (filter && req && !n.name.toLowerCase().includes(filter.toLowerCase())) return null;
         return (
-          <div key={n.id}>
+          <div
+            key={n.id}
+            className="treeEntry"
+            style={{ '--indent': depth * 16 + 'px' } as React.CSSProperties}
+          >
             <div
               onContextMenu={(e) => {
                 if (n.kind !== 'js') {
@@ -714,7 +720,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 reorder(n);
               }}
               className={'row bar ' + (over === n.id ? 'over ' : '') + (current === n.id ? 'selected' : '')}
-              style={{ paddingLeft: 10 + depth * 15 }}
+              data-leaf={(req && !examples.length) || undefined}
             >
               {examples.length > 0 && (
                 <button
@@ -747,6 +753,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   }
                 }}
                 title={n.name}
+                aria-expanded={req ? undefined : expanded}
                 onClick={() => {
                   if (req) open(n.id);
                   else {
@@ -760,10 +767,15 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   <strong className="jsTag">JS</strong>
                 ) : req ? (
                   <Method item={{ type: 'http-request', request: drafts[n.id]?.data || n.data }} />
-                ) : expanded ? (
-                  <IconChevronDown />
                 ) : (
-                  <IconChevronRight />
+                  <>
+                    {expanded ? <IconChevronDown /> : <IconChevronRight />}
+                    {expanded ? (
+                      <IconFolderOpenFilled className="treeFolder" aria-hidden="true" />
+                    ) : (
+                      <IconFolderFilled className="treeFolder" aria-hidden="true" />
+                    )}
+                  </>
                 )}
                 <span style={n.data.ignored ? { opacity: 0.6, textDecoration: 'line-through' } : undefined}>
                   {n.name}
@@ -809,7 +821,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             </div>
             {unfolded &&
               examples.map((x) => (
-                <div key={x.id} className="bar row exampleRow" style={{ paddingLeft: 36 + depth * 15 }}>
+                <div key={x.id} className="bar row exampleRow">
                   <button
                     className="node"
                     title={x.name}
