@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "bruno": {
+      "url": "http://bruno.example.internal:3100/mcp"
+    }
+  }
+}

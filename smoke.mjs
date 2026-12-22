@@ -1,4 +1,4 @@
-import { testMcp } from './mcp-test.mjs';
+import { testMcp, testRemoteMcp } from './mcp-test.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -17,10 +17,17 @@ const browser = await chromium.launch({ executablePath, headless: true });
 const page = await browser.newPage({ viewport: { width: 1360, height: 800 } });
 page.setDefaultTimeout(4500);
 page.on('pageerror', (e) => console.error(e.message));
+const binary = Buffer.from([0, 1, 2, 255, 128, 100]);
+let received;
+const importedName = 'collection-' + randomUUID();
 const mock = http
   .createServer(async (req, res) => {
-    let body = '';
-    for await (const c of req) body += c;
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const raw = Buffer.concat(chunks);
+    received = { file: raw.includes(binary), cookie: req.headers.cookie, secret: req.headers['x-demo'] };
+    const body = raw.toString();
+    res.setHeader('Set-Cookie', 'bruno_smoke=test; Path=/; HttpOnly');
     res.end(
       JSON.stringify({
         path: req.url,
@@ -34,8 +41,17 @@ const mock = http
 await once(mock, 'listening');
 const target = 'http://127.0.0.1:' + mock.address().port;
 const root = 'http://127.0.0.1:3197';
-const server = spawn(process.execPath, ['--env-file=.env.local', 'server.ts'], {
-  env: { ...process.env, PORT: '3197', ALLOWED_ORIGINS: target },
+const server = spawn(process.execPath, ['--env-file-if-exists=.env.local', 'server.ts'], {
+  env: {
+    ...process.env,
+    PORT: '3197',
+    ALLOWED_ORIGINS: target,
+    BRUNO_MCP_HOST: '127.0.0.1',
+    BRUNO_MCP_WRITE: '1',
+    BRUNO_MCP_TOKEN: '',
+    BRUNO_MCP_RUN: '',
+    BRUNO_MCP_ALLOWED_ORIGINS: 'https://agent.example.org',
+  },
   stdio: ['ignore', 'pipe', 'inherit'],
 });
 const name = 'test-' + randomUUID();
@@ -78,26 +94,116 @@ try {
   await page.locator('.suggest button').first().waitFor();
   await address.press('Enter');
   assert.equal(await address.inputValue(), '{{baseUrl}}');
+  const resolved = page.locator('.address mark.resolved');
+  await resolved.waitFor();
+  await address.fill('http://{{baseUrl}}/v2/{{unknown}}');
+  assert.equal(await resolved.innerText(), '{{baseUrl}}');
+  assert.equal(await page.locator('.address mark.unresolved').innerText(), '{{unknown}}');
+  await page.getByLabel('环境', { exact: true }).selectOption('0');
+  await page.locator('.address mark.unresolved').nth(1).waitFor();
+  await page.getByLabel('环境', { exact: true }).selectOption({ label: 'Local' });
+  await resolved.waitFor();
+  if (process.env.BRUNO_LAYOUT_TEST === '1')
+    await page.locator('.address').screenshot({ path: 'node_modules/variable-check.png' });
+  await address.fill('http://{{baseUrl}}/' + 'x'.repeat(250) + '/{{baseUrl}}');
+  await address.press('End');
+  await page.waitForFunction(
+    () => {
+      const field = document.querySelector('.address input');
+      const mirror = document.querySelector('.address .variableMirror');
+      return field.scrollLeft > 0 && Math.abs(field.scrollLeft - mirror.scrollLeft) <= 1;
+    },
+    undefined,
+    { timeout: 3000 },
+  );
   await address.fill('{{baseUrl}}/orders');
   assert.equal(await address.getAttribute('title'), target + '/orders');
+  async function checkPair() {
+    for (const [index, placeholder] of ['Name', 'Value'].entries()) {
+      const field = input(placeholder).first();
+      await field.fill('{{baseU');
+      await page.locator('.suggest button').first().waitFor();
+      await field.press(index ? 'Tab' : 'Enter');
+      assert.equal(await field.inputValue(), '{{baseUrl}}');
+    }
+    assert.equal(await page.locator('.pairs mark.resolved').count(), 2);
+    await input('Value').first().fill('{{doesNotExist}}');
+    await page.locator('.pairs mark.unresolved').waitFor();
+    await title('删除行').first().click();
+  }
+  const tab = (name) => page.locator('section').first().locator('.nav button').filter({ hasText: name });
+  await checkPair();
+  await tab('Headers').click();
+  await checkPair();
+  await tab('Body').click();
+  const format = page.getByLabel('Body format');
+  for (const mode of ['form', 'multipart']) {
+    await format.selectOption(mode);
+    await checkPair();
+  }
+  const bodyEditor = page.locator('.inside .cm-content');
+  for (const mode of ['text', 'json']) {
+    await format.selectOption(mode);
+    await bodyEditor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.insertText(mode === 'text' ? 'Hello ' : '{"url":""}');
+    if (mode === 'json') {
+      await page.keyboard.press('ArrowLeft');
+      await page.keyboard.press('ArrowLeft');
+    }
+    await page.keyboard.type('{{baseU');
+    await page.locator('.cm-tooltip-autocomplete').getByText('baseUrl').first().waitFor();
+    await page.keyboard.press(mode === 'text' ? 'Tab' : 'Enter');
+    await bodyEditor.locator('.cm-variableToken.resolved').waitFor();
+    assert.equal(
+      await bodyEditor.innerText(),
+      mode === 'text' ? 'Hello {{baseUrl}}' : '{"url":"{{baseUrl}}"}',
+    );
+    await page.getByLabel('环境', { exact: true }).selectOption('0');
+    await bodyEditor.locator('.cm-variableToken.unresolved').waitFor();
+    await page.getByLabel('环境', { exact: true }).selectOption({ label: 'Local' });
+    await bodyEditor.locator('.cm-variableToken.resolved').waitFor();
+    if (process.env.BRUNO_LAYOUT_TEST === '1')
+      await page.locator('.inside').screenshot({ path: 'node_modules/body-' + mode + '.png' });
+  }
+  await bodyEditor.click();
+  await page.keyboard.press('Control+a');
+  await page.keyboard.press('Backspace');
+  await format.selectOption('none');
+  await tab('Params').click();
+  console.log(
+    'PASS: template highlighting and completion in Params, Headers, form, multipart, text and JSON',
+  );
   await input('Name').fill('q');
   await input('Value').first().fill('search');
   await page.locator('.nav button').filter({ hasText: 'Auth' }).click();
   await input('{{token}}').fill('demo');
   await button('Body').click();
   await page.getByLabel('Body format').selectOption('json');
-  await input('Request body').fill('{"id":17}');
+  await page.locator('.inside .cm-content').click();
+  await page.keyboard.insertText('{"id":17}');
   await title('保存 Ctrl+S').click();
   await page.getByText('请求已保存').waitFor();
   await page.reload();
   await title('发送 Ctrl+Enter').click();
-  await page.locator('pre').waitFor();
-  assert.deepEqual(JSON.parse(await page.locator('pre').innerText()), {
+  await page.locator('[aria-label="JSON response"]').waitFor();
+  assert.deepEqual(JSON.parse(await page.locator('[aria-label="JSON response"]').innerText()), {
     path: '/orders?q=search',
     method: 'POST',
     auth: 'Bearer demo',
     body: { id: 17 },
   });
+  if (process.env.BRUNO_LAYOUT_TEST === '1')
+    await page.locator('article').screenshot({ path: 'node_modules/layout-check.png' });
+  await page.locator('section').last().getByText('全部折叠').click();
+  await page.locator('.cm-foldPlaceholder').waitFor();
+  await page.locator('section').last().getByText('全部展开').click();
+  await button('Cookies').click();
+  await page
+    .locator('dialog')
+    .getByText(/bruno_smoke/)
+    .waitFor();
+  await page.locator('dialog').getByTitle('关闭').click();
   await title('历史记录').click();
   await page.locator('.record').first().waitFor();
   assert.match(await page.locator('.record').first().innerText(), /Create order/);
@@ -113,8 +219,11 @@ try {
   await input('Name').fill('label');
   await input('Value').first().fill('a b');
   await title('发送 Ctrl+Enter').click();
-  await page.locator('pre').filter({ hasText: 'label=a+b' }).waitFor();
-  assert.equal(JSON.parse(await page.locator('pre').innerText()).auth, 'Basic ZGVtbzphYmM=');
+  await page.locator('[aria-label="JSON response"]').filter({ hasText: 'label=a+b' }).waitFor();
+  assert.equal(
+    JSON.parse(await page.locator('[aria-label="JSON response"]').innerText()).auth,
+    'Basic ZGVtbzphYmM=',
+  );
   const editRequest = async (label) => {
     const node = title(folder).locator('../..').getByTitle(label, { exact: true });
     await node.hover();
@@ -153,7 +262,63 @@ try {
     ).status,
     400,
   );
+  await page.reload();
+  const sorting = page.waitForResponse((r) => r.url() === root + '/api/order', { timeout: 5500 });
+  await title(copied).dragTo(title(folder));
+  assert.equal((await sorting).status(), 200);
+  const ordered = (await tree()).filter((n) => n.parent_id === rootNode.id && n.kind !== 'environment');
+  assert.equal(ordered[0].name, copied);
+  await title(copied).click();
+  await page.locator('.nav button').filter({ hasText: 'Body' }).click();
+  await page.getByLabel('Body format').selectOption('multipart');
+  await page
+    .getByLabel('上传文件')
+    .setInputFiles({ name: 'demo.bin', mimeType: 'application/octet-stream', buffer: binary });
+  await page.locator('.nav button').filter({ hasText: 'Vars' }).click();
+  await input('Name').fill('sensitive');
+  await input('Value').first().fill('test-private-value');
+  await page.getByLabel('敏感变量').check();
+  await page.locator('section').first().getByText('Headers').click();
+  await input('Name').fill('X-Demo');
+  await input('Value').first().fill('{{sensitive}}');
+  await title('保存 Ctrl+S').click();
+  await page.getByText('请求已保存').waitFor();
+  const saved = (await tree()).find((n) => n.id === dup.id);
+  assert.equal(saved.data.vars[0].stored, true);
+  assert.equal(saved.data.vars[0].value, '');
+  const sending = page.waitForResponse((r) => r.url() === root + '/api/send');
+  await title('发送 Ctrl+Enter').click();
+  assert.equal((await sending).status(), 200);
+  assert.deepEqual(received, { file: true, cookie: 'bruno_smoke=test', secret: 'test-private-value' });
+  await button('导出 cURL').click();
+  await page.waitForFunction(() => document.querySelector('dialog textarea')?.value.startsWith('curl'));
+  const command = await page.locator('dialog textarea').inputValue();
+  assert.ok(!command.includes('test-private-value'));
+  await page.locator('dialog').getByTitle('关闭').click();
+  await button('导入 cURL').click();
+  await page.locator('dialog textarea').fill("curl -X POST '" + target + "/items' -d '{}' ");
+  await button('下一步').click();
+  await create('curl-' + randomUUID());
+  assert.equal(await address.inputValue(), target + '/items');
+  await button('导入集合').click();
+  await page
+    .locator('dialog input[type=file]')
+    .first()
+    .setInputFiles({
+      name: 'demo.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          info: { name: importedName },
+          item: [{ name: 'imported', request: { method: 'GET', url: target } }],
+        }),
+      ),
+    });
+  await button('导入为新集合').click();
+  await title(importedName).waitFor();
+  console.log('PASS: folding, reordering, file bytes, cookies, secret masking and send, cURL and Postman');
   await testMcp(rootNode, target, tree);
+  await testRemoteMcp(rootNode, root);
   console.log('PASS: browser create, save, reload, execute, history, conflict, private target');
 } catch (e) {
   console.error('Browser test failed');
@@ -161,8 +326,9 @@ try {
 } finally {
   try {
     if (ready) {
-      const n = (await tree()).find((n) => n.name === name && n.kind === 'collection');
-      if (n) {
+      for (const n of (await tree()).filter(
+        (n) => [name, importedName].includes(n.name) && n.kind === 'collection',
+      )) {
         const r = await fetch(root + '/api/nodes/' + n.id, {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },

@@ -1,3 +1,6 @@
+import { mountMcp } from './mcp-http.ts';
+import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
+import { jarFor, cookieInput, cookies } from './cookies.ts';
 import express from 'express';
 import mysql, { type RowDataPacket, type ResultSetHeader } from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
@@ -6,27 +9,31 @@ import { layersFor } from './variables.ts';
 import { rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
 import { execute, prepare } from './execute.ts';
 
+import { databaseConfig } from './database.ts';
+
 const env = process.env;
-if (!env.DB_NAME || !env.DB_HOST || !env.DB_USER || !env.DB_PASSWORD)
-  throw Error('Missing database configuration');
 const pool = mysql.createPool({
-  host: env.DB_HOST,
-  port: Number(env.DB_PORT || 3306),
-  user: env.DB_USER,
-  password: env.DB_PASSWORD,
-  database: env.DB_NAME,
+  ...databaseConfig(),
   connectionLimit: 6,
   charset: 'utf8mb4',
 });
 for (const sql of (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).split(';'))
   if (sql.trim()) await pool.query(sql);
-const port = Number(env.PORT || 3100);
+const port = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(65535)
+  .parse(env.PORT || 3100);
+const host = z.enum(['127.0.0.1', '0.0.0.0']).parse(env.BRUNO_MCP_HOST || '127.0.0.1');
 const origins = ['localhost', '127.0.0.1'].map((host) => 'http://' + host + ':' + port);
 const allowed = (env.ALLOWED_ORIGINS || '').split(',').map((x) => x.trim());
 const app = express();
 app.disable('x-powered-by');
+mountMcp(app, port, origins);
 app.use((req, res, next) => {
   if (
+    req.socket.remoteAddress !== '127.0.0.1' ||
     !origins.includes('http://' + req.headers.host) ||
     (req.headers.origin && !origins.includes(req.headers.origin)) ||
     (req.headers['sec-fetch-site'] === 'cross-site' && req.path.startsWith('/api/'))
@@ -42,35 +49,80 @@ app.use((req, res, next) => {
     );
   next();
 });
+app.use('/api/send', express.json({ limit: '16mb' }));
+app.post('/api/import', express.json({ limit: '12mb' }), async (req, res) => {
+  const { importCollection } = await import('./imports.ts');
+  await importCollection(pool, req.body);
+  res.json({ ok: true });
+});
 app.use(express.json({ limit: '1mb' }));
 app.use(express.static('build'));
 async function nodes() {
   const [rows] = await pool.query<(RowDataPacket & Item)[]>(
-    'SELECT id,parent_id,name,kind,data,version FROM bruno_nodes ORDER BY id',
+    'SELECT id,parent_id,name,kind,data,version FROM bruno_nodes LEFT JOIN bruno_order ON node_id=id ORDER BY position_index IS NULL,position_index,id',
   );
-  return rows.map((r) => ({
-    ...r,
-    data: data.parse(typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
-  })) as Item[];
+  return rows
+    .map((r) => ({
+      ...r,
+      data: data.parse(typeof r.data === 'string' ? JSON.parse(r.data) : r.data),
+    }))
+    .map((n) => ({ ...n, data: { ...n.data, vars: unlock(n.data.vars) } })) as Item[];
 }
 async function globals() {
   const [[r]] = await pool.query<RowDataPacket[]>('SELECT vars,version FROM bruno_globals WHERE id=1');
   return {
-    vars: variables.parse(typeof r.vars === 'string' ? JSON.parse(r.vars) : r.vars),
+    vars: unlock(variables.parse(typeof r.vars === 'string' ? JSON.parse(r.vars) : r.vars)),
     version: r.version,
   };
 }
-app.get('/api/globals', async (_, res) => res.json(await globals()));
+app.post('/api/curl', async (req, res) => {
+  const { parseCurl, exportCurl } = await import('./curl.ts');
+  if (typeof req.body.text === 'string') res.json(parseCurl(req.body.text));
+  else res.json({ text: exportCurl(data.parse(req.body.data)) });
+});
+app.post('/api/cookies', async (req, res) => res.json(await cookies(cookieInput.parse(req.body))));
+app.post('/api/order', async (req, res) => {
+  const { parent_id, ids } = z.object({ parent_id: id.nullable(), ids: z.array(id).min(1) }).parse(req.body);
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [list] = await conn.execute<RowDataPacket[]>(
+      "SELECT id FROM bruno_nodes WHERE parent_id <=> ? AND kind <> 'environment' FOR UPDATE",
+      [parent_id],
+    );
+    const expected = new Set(list.map((r) => r.id));
+    if (expected.size !== ids.length || !ids.every((i) => expected.delete(i)))
+      throw new Problem('目录已变化，请刷新后重试');
+    await conn.query(
+      'INSERT INTO bruno_order (node_id,position_index) VALUES ? ON DUPLICATE KEY UPDATE position_index=VALUES(position_index)',
+      [ids.map((i, k) => [i, k])],
+    );
+    await conn.commit();
+    res.json({ ok: true });
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
+});
+app.get('/api/globals', async (_, res) => {
+  const g = await globals();
+  res.json({ ...g, vars: mask(g.vars) });
+});
 app.put('/api/globals', async (req, res) => {
   const v = z.object({ vars: variables, version: id }).parse(req.body);
   const [result] = await pool.execute<ResultSetHeader>(
     'UPDATE bruno_globals SET vars=?,version=version+1 WHERE id=1 AND version=?',
-    [JSON.stringify(v.vars), v.version],
+    [JSON.stringify(seal(mergeSecrets(v.vars, (await globals()).vars))), v.version],
   );
   if (!result.affectedRows) return res.status(409).json({ error: '全局变量已更新，请刷新后重试' });
-  res.json({ ...v, version: v.version + 1 });
+  res.json({ ...v, vars: mask(v.vars), version: v.version + 1 });
 });
-app.get('/api/tree', async (_, res) => res.json(await nodes()));
+const safeData = (d: Item['data']) => ({ ...d, vars: mask(d.vars) });
+app.get('/api/tree', async (_, res) =>
+  res.json((await nodes()).map((n) => ({ ...n, data: safeData(n.data) }))),
+);
 app.get('/api/history', async (_, res) => {
   const [rows] = await pool.query('SELECT * FROM bruno_history ORDER BY id DESC LIMIT 100');
   res.json(rows);
@@ -93,15 +145,15 @@ app.post('/api/nodes', async (req, res) => {
   checkParent(v, await nodes());
   const [result] = await pool.execute<ResultSetHeader>(
     'INSERT INTO bruno_nodes (parent_id,kind,name,data) VALUES (?,?,?,?)',
-    [v.parent_id, v.kind, v.name, JSON.stringify(v.data)],
+    [v.parent_id, v.kind, v.name, JSON.stringify({ ...v.data, vars: seal(mergeSecrets(v.data.vars)) })],
   );
-  res.status(201).json({ ...v, id: result.insertId, version: 1 });
+  res.status(201).json({ ...v, data: safeData(v.data), id: result.insertId, version: 1 });
 });
 app.put('/api/nodes/:id', async (req, res) => {
   const nodeId = id.parse(Number(req.params.id));
   const v = save.extend({ version: id, parent_id: id.nullable().optional() }).parse(req.body);
+  const list = await nodes();
   if (v.parent_id !== undefined) {
-    const list = await nodes();
     const item = list.find((n) => n.id === nodeId);
     if (!item) throw new Problem('记录已删除');
     if (item.parent_id !== v.parent_id) {
@@ -111,10 +163,19 @@ app.put('/api/nodes/:id', async (req, res) => {
   }
   const [result] = await pool.execute<ResultSetHeader>(
     'UPDATE bruno_nodes SET name=?,data=?,parent_id=COALESCE(?,parent_id),version=version+1 WHERE id=? AND version=?',
-    [v.name, JSON.stringify(v.data), v.parent_id ?? null, nodeId, v.version],
+    [
+      v.name,
+      JSON.stringify({
+        ...v.data,
+        vars: seal(mergeSecrets(v.data.vars, list.find((n) => n.id === nodeId)?.data.vars)),
+      }),
+      v.parent_id ?? null,
+      nodeId,
+      v.version,
+    ],
   );
   if (!result.affectedRows) return res.status(409).json({ error: '数据已更新或删除，请保留草稿并刷新页面' });
-  res.json({ ...v, version: v.version + 1 });
+  res.json({ ...v, data: safeData(v.data), version: v.version + 1 });
 });
 app.delete('/api/nodes/:id', async (req, res) => {
   const [result] = await pool.execute<ResultSetHeader>('DELETE FROM bruno_nodes WHERE id=? AND version=?', [
@@ -127,7 +188,17 @@ app.delete('/api/nodes/:id', async (req, res) => {
 app.post('/api/send', async (req, res) => {
   const base = z.object({ requestId: id, environmentId: id.nullable() });
   const v = z
-    .union([base.extend({ storedVersion: id, expectedOrigin: z.string() }), base.extend({ data })])
+    .union([
+      base.extend({ storedVersion: id, expectedOrigin: z.string() }),
+      base.extend({
+        data,
+        session: z.uuid().optional(),
+        files: z
+          .array(z.object({ name: z.string().min(1), filename: z.string().min(1), bytes: z.string() }))
+          .max(20)
+          .optional(),
+      }),
+    ])
     .parse(req.body);
   const list = await nodes();
   const request = list.find((n) => n.id === v.requestId && n.kind === 'request');
@@ -135,7 +206,16 @@ app.post('/api/send', async (req, res) => {
   const layers = layersFor(list, request, v.environmentId, (await globals()).vars);
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
-  const config = prepare(stored ? request.data : v.data, layers);
+  const config = prepare(
+    stored ? request.data : { ...v.data, vars: mergeSecrets(v.data.vars, request.data.vars) },
+    layers,
+    stored ? [] : v.files,
+  );
+  const jar = !stored && v.session ? jarFor(v.session) : undefined;
+  if (jar && !config.headers.cookie) {
+    const cookie = await jar.getCookieString(config.url.href);
+    if (cookie) config.headers.cookie = cookie;
+  }
   if (stored && config.url.origin !== v.expectedOrigin) throw new Problem('目标来源不匹配');
   const controller = new AbortController();
   res.on('close', () => controller.abort());
@@ -144,6 +224,9 @@ app.post('/api/send', async (req, res) => {
     if (error instanceof Problem) throw error;
     throw new Problem(signal.aborted ? '请求超时或取消' : '发送失败：' + (error.code || '目标无响应'));
   });
+  if (jar)
+    for (const cookie of result.headers['set-cookie'] ?? [])
+      await jar.setCookie(cookie, config.url.href, { ignoreError: true });
   let warning = '';
   try {
     await pool.execute('INSERT INTO bruno_history (request_id,method,status,duration) VALUES (?,?,?,?)', [
@@ -164,9 +247,21 @@ app.post('/api/send', async (req, res) => {
 const onError: express.ErrorRequestHandler = (error, _req, res, _next) => {
   if (error instanceof z.ZodError) return res.status(400).json({ error: '参数有误，请检查名称及请求配置' });
   if (error instanceof Problem) return res.status(400).json({ error: error.message });
-  if (error.status === 413) return res.status(413).json({ error: '请求超过 1 MB' });
+  if (error.status === 413) return res.status(413).json({ error: '请求超过大小限制' });
   console.error(error.code || error.name);
   res.status(500).json({ error: '操作失败，请检查服务和数据库连接' });
 };
 app.use(onError);
-app.listen(port, '127.0.0.1', () => console.log('Bruno Web ' + origins[1]));
+app.listen(port, host, () => {
+  console.log('Bruno Web ' + origins[1]);
+  console.log(
+    'MCP http://' +
+      host +
+      ':' +
+      port +
+      '/mcp (' +
+      (env.BRUNO_MCP_WRITE === '1' ? 'read/write' : 'read-only') +
+      (env.BRUNO_MCP_TOKEN ? ', bearer token' : ', no token') +
+      ')',
+  );
+});

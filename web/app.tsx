@@ -24,7 +24,8 @@ import light, { palette as day } from './vendor/bruno/light.js';
 import Method from './vendor/bruno/RequestMethod/index.js';
 import { empty, type Item, type Data, type HistoryEntry } from '../model.ts';
 import { layersFor } from '../variables.ts';
-import { Editor, Pairs, type Result } from './editor.tsx';
+import { Tools, session } from './dialogs.tsx';
+import { Editor, type Attachment, Pairs, type Result } from './editor.tsx';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import './style.css';
@@ -49,6 +50,31 @@ const labels = {
 };
 type Modal = { copy?: Data; kind: Item['kind'] | 'global'; parent_id: number | null; item?: Item };
 function App() {
+  const [tool, showTool] = useState('');
+  const [attachments, setAttachments] = useState<Record<number, Attachment[]>>({});
+  const [drag, dragging] = useState<Item | null>(null);
+  const [over, highlight] = useState<number | null>(null);
+  async function reorder(target: Item) {
+    const source = drag;
+    dragging(null);
+    highlight(null);
+    if (!source || source.id === target.id || source.parent_id !== target.parent_id) return;
+    const siblings = items.filter((n) => n.parent_id === target.parent_id && n.kind !== 'environment');
+    const index = siblings.indexOf(target);
+    siblings.splice(siblings.indexOf(source), 1);
+    siblings.splice(index, 0, source);
+    try {
+      const ids = siblings.map((n) => n.id);
+      await api('order', 'POST', { parent_id: target.parent_id, ids });
+      setItems((list) => {
+        const sorted = ids.map((id) => list.find((n) => n.id === id)).filter((x): x is Item => !!x);
+        let i = 0;
+        return list.map((n) => (ids.includes(n.id) ? sorted[i++] : n));
+      });
+    } catch (e) {
+      message(e);
+    }
+  }
   const [globals, setGlobals] = useState<{ vars: Data['vars']; version: number }>({ vars: [], version: 0 });
   const [focus, focusGroup] = useState(0);
   const [items, setItems] = useState<Item[]>([]);
@@ -119,6 +145,11 @@ function App() {
   }
   function close(id: number) {
     if (drafts[id] && !confirm('放弃未保存的修改？')) return;
+    setAttachments((all) => {
+      const next = { ...all };
+      delete next[id];
+      return next;
+    });
     const rest = tabs.filter((i) => i !== id);
     setTabs(rest);
     if (id === current) select(rest.at(-1) || 0);
@@ -141,7 +172,8 @@ function App() {
     const source = drafts[n.id] || n.data;
     edit({ kind: 'request', parent_id: n.parent_id, copy: source });
     rename(n.name.slice(0, 250) + ' 副本');
-    setVars(source.vars);
+    setVars(source.vars.filter((r) => !r.stored));
+    if (source.vars.some((r) => r.stored)) notify('副本不会复制已加密的请求变量，请重新填写');
   }
   function start(kind: Item['kind'], parent_id: number | null = null, item?: Item) {
     edit({ kind, parent_id, item });
@@ -246,10 +278,25 @@ function App() {
     const controller = new AbortController();
     mark((m) => ({ ...m, [current]: controller }));
     try {
+      const files =
+        data.mode === 'multipart' && !['GET', 'HEAD'].includes(data.method)
+          ? await Promise.all(
+              (attachments[current] ?? []).map(async ({ name, file }) => {
+                if (!name.trim()) throw Error('请填写文件字段名');
+                const bytes = await new Promise<string>((resolve, reject) => {
+                  const reader = new FileReader();
+                  reader.onload = () => resolve(String(reader.result).split(',')[1]);
+                  reader.onerror = () => reject(Error('读取附件失败'));
+                  reader.readAsDataURL(file);
+                });
+                return { name, filename: file.name, bytes };
+              }),
+            )
+          : undefined;
       const response = await api<Result>(
         'send',
         'POST',
-        { requestId: current, data, environmentId: env?.id ?? null },
+        { requestId: current, data, session, files, environmentId: env?.id ?? null },
         controller.signal,
       );
       receive((m) => ({ ...m, [current]: { response } }));
@@ -273,7 +320,7 @@ function App() {
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
-      if (modal || !(e.ctrlKey || e.metaKey)) return;
+      if (modal || tool || !(e.ctrlKey || e.metaKey)) return;
       if (e.key === 's') {
         e.preventDefault();
         save();
@@ -303,7 +350,26 @@ function App() {
         return (
           <div key={n.id}>
             <div
-              className={'row bar ' + (current === n.id ? 'selected' : '')}
+              draggable={!filter}
+              onDragStart={(e) => {
+                e.dataTransfer.setData('text/plain', String(n.id));
+                dragging(n);
+              }}
+              onDragEnd={() => {
+                dragging(null);
+                highlight(null);
+              }}
+              onDragOver={(e) => {
+                if (drag && drag.parent_id === n.parent_id) {
+                  e.preventDefault();
+                  highlight(n.id);
+                }
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                reorder(n);
+              }}
+              className={'row bar ' + (over === n.id ? 'over ' : '') + (current === n.id ? 'selected' : '')}
               style={{ paddingLeft: 10 + depth * 15 }}
             >
               <button
@@ -378,6 +444,17 @@ function App() {
             <IconLayoutSidebar />
           </button>
           <IconHome /> My Workspace <i />
+          <button onClick={() => showTool('导入集合')}>导入集合</button>
+          <button
+            onClick={() => {
+              if (!group) return notify('请先新建集合');
+              showTool('导入 cURL');
+            }}
+          >
+            导入 cURL
+          </button>
+          {data && <button onClick={() => showTool('导出 cURL')}>导出 cURL</button>}
+          <button onClick={() => showTool('Cookies')}>Cookies</button>
           <button
             disabled={!globals.version}
             onClick={() => {
@@ -534,6 +611,9 @@ function App() {
             {active && data ? (
               <Editor
                 key={current}
+                dark={darkMode}
+                files={attachments[current] ?? []}
+                setFiles={(files) => setAttachments((all) => ({ ...all, [current]: files }))}
                 layers={layersFor(items, active, env?.id ?? null, globals.vars)}
                 value={data}
                 change={(d) => write((old) => ({ ...old, [current]: d }))}
@@ -576,6 +656,27 @@ function App() {
           {Object.keys(drafts).length > 0 && '有未保存的修改'}　Bruno Web
         </footer>
         {notice && <div role="status">{notice}</div>}
+        {tool && (
+          <Tools
+            kind={tool}
+            close={() => showTool('')}
+            data={data}
+            api={api}
+            apply={(d) => {
+              edit({ kind: 'request', parent_id: group!.id, copy: d });
+              rename('cURL Request');
+              setVars([]);
+            }}
+            imported={async () => {
+              const list = await api<Item[]>('tree');
+              setItems((old) => [...old, ...list.filter((n) => !old.some((x) => x.id === n.id))]);
+              search('');
+              showHistory(null);
+              toggle(false);
+              notify('集合已导入');
+            }}
+          />
+        )}
         {modal && (
           <dialog ref={dialog} onCancel={() => edit(null)}>
             <form
@@ -586,7 +687,7 @@ function App() {
             >
               <div className="bar">
                 <h3>
-                  {modal.copy ? '复制' : modal.item || modal.kind === 'global' ? '编辑' : '新建'}
+                  {modal.copy ? '另存为' : modal.item || modal.kind === 'global' ? '编辑' : '新建'}
                   {labels[modal.kind]}
                 </h3>
                 <i />
@@ -632,7 +733,7 @@ function App() {
                       ? '适用于所有集合，同名变量优先使用更具体的范围'
                       : labels[modal.kind] + '变量'}
                   </p>
-                  <Pairs rows={vars} onChange={setVars} />
+                  <Pairs variables rows={vars} onChange={setVars} />
                 </>
               )}
               <div className="bar controls">

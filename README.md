@@ -4,14 +4,19 @@
 
 ## 启动
 
-在 `D:\code\bruno_web\bruno-server` 中运行。首次安装执行 `npm ci`。如果还没有 `.env.local`，从 `.env.example` 复制并填写 MySQL 参数。保留已有本地配置，避免提交密码。
+在 `D:\code\bruno_web\bruno-server` 中运行。首次安装执行 `npm ci`。数据库只需设置一个环境变量 `DB_DSN`。以下为 PowerShell 示例，请替换示例账号和地址。
 
 ```powershell
+$env:DB_DSN = 'dsn://bruno:replace-me@tcp(127.0.0.1:3306)/bruno'
 npm run db:check
 npm start
 ```
 
-访问 http://127.0.0.1:3100 。默认连接 bruno 库，启动时按 schema.sql 建立缺失的 bruno_nodes、bruno_globals 和 bruno_history 表。改动前端后执行 `npm run build` 并刷新页面。改动后台或环境配置后重启服务。
+密码按原文解析，可包含 `@`、`:` 等字符，不要进行 URL 编码。省略库名时连接 `bruno`，省略端口时使用 `3306`。目标库需已存在。原来的 DB_HOST、DB_PORT、DB_USER、DB_PASSWORD 和 DB_NAME 需合并为上述连接串。
+
+部署时可直接注入环境变量，无需配置文件。本地开发也可以从 `.env.example` 复制到 `.env.local` 并填写连接串。进程环境变量优先于文件中的同名值。不要提交包含真实密码的文件。
+
+访问 http://127.0.0.1:3100 。默认连接 bruno 库，启动时按 schema.sql 建立缺失的 bruno_nodes、bruno_globals、bruno_order 和 bruno_history 表。改动前端后执行 `npm run build` 并刷新页面。改动后台或环境配置后重启服务。
 
 ## 操作
 
@@ -21,13 +26,28 @@ npm start
 4. 浏览器只在本地保存主题、上次请求 ID 和选中的环境 ID。请求和变量由 API 读写 MySQL。修改冲突时先复制草稿再刷新。
 
 5. 编辑请求的省略号菜单里可以修改保存位置，或点击“复制请求”将当前草稿保存为新的请求。跨集合移动后按目标集合的变量与环境解析。
-6. Body 支持 JSON、文本、x-www-form-urlencoded 与 multipart 文本字段。Auth 可选 No Auth、Bearer、Basic 或 API Key（Header / Query）。切换认证方式会保留其他方式的输入值。若需要清除凭据，请先清空对应字段并保存。
+6. Body 支持 JSON、文本、x-www-form-urlencoded 与 multipart 文本字段和文件。Auth 可选 No Auth、Bearer、Basic 或 API Key（Header / Query）。切换认证方式会保留其他方式的输入值。若需要清除凭据，请先清空对应字段并保存。
+
+## 编辑与导入
+
+- JSON 请求体和 100000 字符以内的 JSON 对象、数组响应使用 CodeMirror。点击行号旁的三角形折叠，或使用“全部折叠”和“全部展开”。较大响应按原文展示。
+- Body 选择 Multipart Form，选择文件后可以修改字段名。单次最多 20 个文件、合计 10 MB。文件只在浏览器的请求标签页内临时保留，关闭标签或刷新后需重新选择。不会将文件保存到集合或通过 MCP 执行。
+- 拖动同一层级的集合、文件夹和请求可以排序，搜索时禁用拖拽。跨层级移动请求请用“编辑 → 保存位置”。
+- Cookies 面板可查看名称与作用域、添加、更新、移除及清空 Cookie。按浏览器会话存放在服务进程内，重启后清空。显式 Cookie 请求头优先，MCP 不使用页面会话。
+- 顶部“导入 cURL”接受常用 POSIX 格式的单条命令，支持 -X、-H、-d、-u、-F 文本字段等。不会调用 shell 或读取本地文件。“导出 cURL”保留变量模板，屏蔽直接填写的常见认证值，省略会话 Cookie 和上传附件。分享前检查 URL、表单、请求头和正文中手写的私密内容。
+- “导入集合”支持 Postman v2 JSON、Bruno 导出 JSON 和包含 .bru 文件的目录。使用 npm 包 @usebruno/lang 解析，无需原版工程。每次作为新集合导入，支持常见 HTTP 请求、子目录、变量和 Bruno 环境文件。脚本、测试、附件和高级认证不会完整迁移，请核对后再发送。最多 1000 个文件、10 MB、2000 条记录。
+
+## 敏感变量
+
+在变量行勾选“敏感”并保存。已存在的普通变量不会自动迁移。全局、集合、文件夹、环境和请求变量均可使用。服务用 AES-256-GCM 加密标记的值，读取配置时只返回占位状态。需要更新时直接输入新值。复制请求时需重新填写请求级加密变量。直接填在 Auth、Header、URL 或正文中的内容仍按原值保存，建议改为引用敏感变量。
+
+第一次保存加密变量时，服务会在项目目录生成 .bruno-key，已加入 Git 忽略列表。**请单独安全备份密钥**，迁移或重新部署时需恢复相同密钥。也可预先设置 BRUNO_SECRET_KEY 为 32 字节随机值的 Base64，多实例必须共用同一密钥。已有加密数据时请勿直接更换或删除密钥，否则无法解密。此功能保护数据库中的静态数据，能调用服务的客户端仍可通过发送请求使用变量，目标服务也可能在响应中回显它们。
 
 ## 使用范围
 
-- 服务仅绑定 127.0.0.1，无登录和访问隔离。配置和变量按原值保存在数据库中，连接此服务的浏览器可读取全部配置。仅用于受信任的本地环境，请勿写入生产密钥或直接开放公网。
+- Web 管理界面和 /api 仅允许本机访问，无登录和用户隔离。/mcp 可单独开放给远程客户端。未标记为敏感的配置可被连接此服务的浏览器读取。仅用于受信任的本地环境，请勿写入生产密钥或直接开放公网。
 - 请求从 Node.js 主机发出。内网、本机等非公网目标默认禁止。按需在 .env.local 设置 ALLOWED_ORIGINS，例如 `ALLOWED_ORIGINS=http://127.0.0.1:8080,https://dev.example.test`，使用精确的协议、主机、非默认端口，不带末尾斜杠或路径。
-- 支持 HTTP(S) 文本和 JSON，域名优先使用 IPv4（当前只查询 A 记录）。不自动跟随重定向。请求配置上限 1 MB，响应上限 5 MB，超时 30 秒。暂不支持脚本、导入导出、二进制文件、gRPC 和 WebSocket。
+- 支持 HTTP(S) 文本和 JSON，域名优先使用 IPv4（当前只查询 A 记录）。不自动跟随重定向。请求配置上限 1 MB，响应上限 5 MB，超时 30 秒。暂不支持脚本、二进制响应下载、gRPC 和 WebSocket。
 
 ## 验证
 
@@ -35,4 +55,4 @@ npm start
 
 ## MCP
 
-外部 Agent 可通过 [本机 MCP 服务](./MCP.md) 查询、创建、更新和按许可执行已保存的请求。
+外部 Agent 可通过 [Streamable HTTP 或本机 stdio](./MCP.md) 查询、创建、更新和按许可执行已保存的请求。节点设置 BRUNO_MCP_HOST=0.0.0.0 后，客户端连接 http://节点地址:3100/mcp。默认只读。

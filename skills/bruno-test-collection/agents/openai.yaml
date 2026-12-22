@@ -1,0 +1,4 @@
+interface:
+  display_name: "Bruno 测试集合"
+  short_description: "通过 Bruno MCP 从项目路由或接口文档创建并核对 API 测试集合"
+  default_prompt: "使用 $bruno-test-collection 根据当前项目的路由创建 Bruno 测试集合，复用已有目录，只保存不发送。"

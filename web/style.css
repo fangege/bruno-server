@@ -511,3 +511,156 @@ dialog::backdrop {
 select.box {
   margin-top: 10px;
 }
+
+.varPairs > div {
+  grid-template-columns: 28px 32% 1fr 40px 28px;
+}
+.varPairs span {
+  font-size: 11px;
+  color: var(--muted);
+}
+.row.over {
+  box-shadow: inset 0 -2px var(--accent);
+}
+.jsonEditor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.inside .jsonEditor {
+  height: calc(100% - 76px);
+  min-height: 170px;
+}
+.jsonEditor > .bar {
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.cmHost {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.cmHost .cm-editor {
+  height: 100%;
+  background: var(--bg);
+  font-size: 13px;
+}
+.cmHost .cm-scroller {
+  font-family: Consolas, monospace;
+}
+.cmHost .cm-gutters {
+  background: var(--bg);
+  border-right: var(--border);
+}
+.cmHost .cm-focused {
+  outline: none;
+}
+.file {
+  margin: 9px 0;
+}
+.file span {
+  overflow-wrap: anywhere;
+  max-width: 70%;
+}
+.panel {
+  width: 560px;
+}
+.panel textarea {
+  height: 220px;
+}
+.panel input {
+  margin: 5px 0;
+  max-width: 100%;
+}
+@media (max-width: 1100px) {
+  header strong {
+    display: none;
+  }
+  header.bar {
+    overflow: auto;
+    white-space: nowrap;
+    gap: 6px !important;
+  }
+}
+
+/* Keep native editing, selection and clipboard behavior; paint the template, never its values. */
+.variableField {
+  position: relative;
+  min-width: 0;
+  display: flex;
+}
+.address .variableField {
+  flex: 1;
+  border-left: var(--border);
+  padding-left: 8px;
+}
+.address .variableField input {
+  padding: 0;
+  border: 0;
+}
+.variableField input {
+  width: 100%;
+  font-kerning: none;
+  font-variant-ligatures: none;
+}
+.variableMirror {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  white-space: pre;
+  font-kerning: none;
+  font-variant-ligatures: none;
+}
+.address .variableMirror {
+  left: 8px;
+  line-height: 27px;
+}
+.pairs .variableMirror {
+  inset: 0 8px 0 9px;
+  font-size: 12px;
+  line-height: 32px;
+}
+.auth .variableMirror {
+  inset: 0 11px;
+  line-height: 38px;
+}
+.cmHost .cm-variableToken,
+.variableMirror mark {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 3px;
+  color: var(--green);
+}
+.cmHost .cm-variableToken.unresolved,
+.variableMirror mark.unresolved {
+  color: color-mix(in srgb, var(--red) 80%, var(--fg));
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.variableField.highlighting input {
+  position: relative;
+  color: transparent;
+  caret-color: var(--fg);
+}
+.variableField.highlighting input::selection {
+  background: Highlight;
+  color: HighlightText;
+}
+@media (forced-colors: active) {
+  .variableMirror {
+    display: none;
+  }
+  .variableField.highlighting input {
+    color: CanvasText;
+  }
+}
+
+.cmHost .cm-variableToken * {
+  color: inherit;
+}
+.cmHost .cm-tooltip-autocomplete {
+  font-family: Consolas, monospace;
+}

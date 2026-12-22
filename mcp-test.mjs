@@ -1,3 +1,4 @@
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fileURLToPath } from 'node:url';
@@ -78,4 +79,55 @@ export async function testMcp(parent, target, tree) {
   console.log(
     'PASS: MCP stdio discovery, read/write, redaction, partial patch, version, origin, send and history',
   );
+}
+
+export async function testRemoteMcp(parent, root) {
+  const url = new URL(root + '/mcp');
+  const clients = [1, 2].map((i) => new Client({ name: 'remote-' + i, version: '1' }));
+  try {
+    await Promise.all(clients.map((c) => c.connect(new StreamableHTTPClientTransport(url))));
+    const [a, b] = clients;
+    const names = (await a.listTools()).tools.map((t) => t.name);
+    assert.ok(names.includes('bruno_update') && !names.includes('bruno_run'));
+    async function invoke(c, name, args) {
+      const r = await c.callTool({ name, arguments: args });
+      assert.ok(!r.isError, name);
+      return JSON.parse(r.content[0].text);
+    }
+    const item = await invoke(a, 'bruno_create', {
+      kind: 'request',
+      name: 'Remote test',
+      parent_id: parent.id,
+      config: { url: 'https://example.org', method: 'GET' },
+    });
+    const updated = await invoke(b, 'bruno_update', {
+      id: item.id,
+      version: item.version,
+      name: 'Remote updated',
+    });
+    assert.equal(updated.version, 2);
+    const [itemA, itemB] = await Promise.all(clients.map((c) => invoke(c, 'bruno_get', { id: item.id })));
+    assert.deepEqual(itemA, itemB);
+    assert.equal(itemA.name, 'Remote updated');
+    assert.equal((await fetch(url)).status, 405);
+    assert.equal(
+      (await fetch(url, { method: 'OPTIONS', headers: { Origin: 'https://invalid.example.org' } })).status,
+      403,
+    );
+    const preflight = await fetch(url, {
+      method: 'OPTIONS',
+      headers: { Origin: 'https://agent.example.org' },
+    });
+    assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), 'https://agent.example.org');
+    assert.equal(
+      (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{' }))
+        .status,
+      400,
+    );
+    console.log(
+      'PASS: remote MCP concurrent clients, read/write, version, origin and malformed request checks',
+    );
+  } finally {
+    await Promise.all(clients.map((c) => c.close()));
+  }
 }

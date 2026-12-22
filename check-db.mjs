@@ -1,18 +1,11 @@
 import mysql from 'mysql2/promise';
+import { databaseConfig } from './database.ts';
 
-const { DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME } = process.env;
-if (!DB_HOST || !DB_USER || !DB_PASSWORD) {
-  throw new Error('Missing MySQL connection settings');
-}
-
+const config = databaseConfig();
 let connection;
 try {
   connection = await mysql.createConnection({
-    host: DB_HOST,
-    port: Number(DB_PORT || 3306),
-    user: DB_USER,
-    password: DB_PASSWORD,
-    database: DB_NAME || undefined,
+    ...config,
     connectTimeout: 5000,
   });
   const [[row]] = await connection.query('SELECT DATABASE() AS db');

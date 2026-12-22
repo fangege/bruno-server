@@ -1,24 +1,48 @@
-import { createContext, useContext, useRef, useState, useEffect } from 'react';
+import { createContext, useContext, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { resolver } from '../variables.ts';
 import type { Data } from '../model.ts';
 export const Layers = createContext<Data['vars'][]>([]);
+export function variableDisplay(layers: Data['vars'][]) {
+  const masked = layers.map((rows) => rows.map((r) => (r.secret ? { ...r, value: '••••••' } : r)));
+  const { names, interpolate } = resolver(masked);
+  function tokenClass(token: string) {
+    try {
+      interpolate(token);
+      return 'resolved';
+    } catch {
+      return 'unresolved';
+    }
+  }
+  return { names, interpolate, tokenClass };
+}
+export function completionEnd(after: string) {
+  return after.match(/^[^{}\s"']*}}/)?.[0].length ?? 0;
+}
 type Props = {
   value: string;
   onValue: (s: string) => void;
   placeholder: string;
   className?: string;
-  multiline?: boolean;
   secret?: boolean;
   onEnter?: () => void;
 };
-export function Field({ value, onValue, multiline, secret, onEnter, ...props }: Props) {
+export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
   const layers = useContext(Layers);
   const [pos, setPos] = useState<number | null>(null);
   const [selected, pick] = useState(0);
-  const ref = useRef<HTMLInputElement | HTMLTextAreaElement | null>(null);
+  const ref = useRef<HTMLInputElement | null>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  const [composing, setComposing] = useState(false);
   const prefix = pos === null ? null : value.slice(0, pos).match(/{{([^{}]*)$/);
-  const { names, interpolate } = resolver(layers);
+  const { names, interpolate, tokenClass } = variableDisplay(layers);
+  const tokens =
+    !secret && !composing && layers.length && value.includes('{{') ? value.split(/({{[^{}]+}})/g) : [];
+  const highlighted = tokens.length > 1;
+  const syncScroll = () => {
+    if (mirror.current && ref.current) mirror.current.scrollLeft = ref.current.scrollLeft;
+  };
+  useLayoutEffect(syncScroll, [value, highlighted]);
   const choices = prefix
     ? names.filter((n) => n.toLowerCase().includes(prefix[1].trim().toLowerCase())).slice(0, 10)
     : [];
@@ -26,7 +50,7 @@ export function Field({ value, onValue, multiline, secret, onEnter, ...props }: 
   function insert(name: string) {
     if (!prefix || pos === null) return;
     const next = value.slice(0, pos - prefix[0].length) + '{{' + name + '}}';
-    onValue(next + value.slice(pos).replace(/^}}/, ''));
+    onValue(next + value.slice(pos + completionEnd(value.slice(pos))));
     setPos(null);
     requestAnimationFrame(() => ref.current?.setSelectionRange(next.length, next.length));
   }
@@ -41,6 +65,7 @@ export function Field({ value, onValue, multiline, secret, onEnter, ...props }: 
   useEffect(() => {
     if (pos === null) return;
     const close = (event: Event) => {
+      if (event.target === ref.current || event.target === mirror.current) return;
       if (!(event.target instanceof Element && event.target.closest('.suggest'))) setPos(null);
     };
     window.addEventListener('scroll', close, true);
@@ -51,11 +76,11 @@ export function Field({ value, onValue, multiline, secret, onEnter, ...props }: 
     value,
     title: preview(),
     autoComplete: 'off',
-    ref: (el: HTMLInputElement | HTMLTextAreaElement | null) => {
+    ref: (el: HTMLInputElement | null) => {
       ref.current = el;
     },
     onBlur: () => setPos(null),
-    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => {
       onValue(e.target.value);
       setPos(e.target.selectionStart);
       pick(0);
@@ -81,7 +106,33 @@ export function Field({ value, onValue, multiline, secret, onEnter, ...props }: 
   };
   return (
     <>
-      {multiline ? <textarea {...input} /> : <input type={secret ? 'password' : 'text'} {...input} />}
+      {secret ? (
+        <input type="password" {...input} />
+      ) : (
+        <div className={'variableField' + (highlighted ? ' highlighting' : '')}>
+          {highlighted && (
+            <div aria-hidden="true" className="variableMirror" ref={mirror}>
+              {tokens.map((text, i) =>
+                i % 2 ? (
+                  <mark key={i} className={tokenClass(text)}>
+                    {text}
+                  </mark>
+                ) : (
+                  text
+                ),
+              )}
+            </div>
+          )}
+          <input
+            type="text"
+            {...input}
+            spellCheck={false}
+            onScroll={syncScroll}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+          />
+        </div>
+      )}
       {rect &&
         choices.length > 0 &&
         createPortal(

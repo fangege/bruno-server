@@ -1,3 +1,5 @@
+import { JsonEditor } from './json.tsx';
+export type Attachment = { name: string; file: File };
 import { Field, Layers } from './variables.tsx';
 import { useState } from 'react';
 import {
@@ -20,17 +22,26 @@ export type Result = {
   warning: string;
 };
 type Rows = Data['params'];
-export function Pairs({ rows, onChange }: { rows: Rows; onChange: (v: Rows) => void }) {
+export function Pairs({
+  rows,
+  onChange,
+  variables = false,
+}: {
+  variables?: boolean;
+  rows: Rows;
+  onChange: (v: Rows) => void;
+}) {
   const all = [...rows, { enabled: true, name: '', value: '' }];
   function patch(i: number, v: Partial<Rows[number]>) {
     onChange(all.slice(0, Math.max(rows.length, i + 1)).map((row, j) => (j === i ? { ...row, ...v } : row)));
   }
   return (
-    <div className="pairs">
+    <div className={variables ? 'pairs varPairs' : 'pairs'}>
       <div>
         <span />
         <b>Name</b>
         <b>Value</b>
+        {variables && <span title="启用后加密保存">敏感</span>}
         <span />
       </div>
       {all.map((row, i) => (
@@ -45,8 +56,30 @@ export function Pairs({ rows, onChange }: { rows: Rows; onChange: (v: Rows) => v
               />
             )}
           </span>
-          <Field placeholder="Name" value={row.name} onValue={(name) => patch(i, { name })} />
-          <Field placeholder="Value" value={row.value} onValue={(value) => patch(i, { value })} />
+          {row.stored ? (
+            <input value={row.name} readOnly title="修改已加密变量的名称需要重新填写值" />
+          ) : (
+            <Field placeholder="Name" value={row.name} onValue={(name) => patch(i, { name })} />
+          )}
+          <Field
+            placeholder={row.stored ? '已加密 · 输入新值替换' : 'Value'}
+            secret={!!row.secret}
+            value={row.value}
+            onValue={(value) => patch(i, { value, stored: false })}
+          />
+          {variables && (
+            <span>
+              {i < rows.length && (
+                <input
+                  type="checkbox"
+                  aria-label="敏感变量"
+                  checked={!!row.secret}
+                  disabled={row.stored}
+                  onChange={(e) => patch(i, { secret: e.target.checked })}
+                />
+              )}
+            </span>
+          )}
           {i < rows.length && (
             <button type="button" title="删除行" onClick={() => onChange(rows.filter((_, j) => j !== i))}>
               <IconTrash />
@@ -81,6 +114,9 @@ function Code({ text }: { text: string }) {
 }
 export function Editor({
   layers,
+  dark,
+  files,
+  setFiles,
   value,
   change,
   save,
@@ -90,6 +126,9 @@ export function Editor({
   error,
   dirty,
 }: {
+  dark: boolean;
+  files: Attachment[];
+  setFiles: (f: Attachment[]) => void;
   layers: Rows[];
   value: Data;
   change: (v: Data) => void;
@@ -179,7 +218,7 @@ export function Editor({
                     <option value="json">JSON</option>
                     <option value="text">Text</option>
                     <option value="form">x-www-form-urlencoded</option>
-                    <option value="multipart">Multipart Form (Text)</option>
+                    <option value="multipart">Multipart Form</option>
                   </select>
                   {value.mode === 'json' && (
                     <button onClick={() => patch({ body: pretty(value.body) })}>Format</button>
@@ -189,14 +228,55 @@ export function Editor({
                   <p>当前方法不会发送请求体</p>
                 )}
                 {value.mode === 'form' || value.mode === 'multipart' ? (
-                  <Pairs rows={value.form} onChange={(form) => patch({ form })} />
+                  <>
+                    <Pairs rows={value.form} onChange={(form) => patch({ form })} />
+                    {value.mode === 'multipart' && (
+                      <>
+                        <p>文件 · 最多 20 个，合计 10 MB，仅本次会话有效</p>
+                        {files.map((entry, i) => (
+                          <div key={i} className="bar file">
+                            <input
+                              className="box"
+                              aria-label="文件字段名"
+                              value={entry.name}
+                              onChange={(e) =>
+                                setFiles(files.map((v, k) => (i === k ? { ...v, name: e.target.value } : v)))
+                              }
+                            />
+                            <span>{entry.file.name}</span>
+                            <button
+                              title="移除文件"
+                              onClick={() => setFiles(files.filter((_, j) => i !== j))}
+                            >
+                              <IconTrash />
+                            </button>
+                          </div>
+                        ))}
+                        <input
+                          aria-label="上传文件"
+                          type="file"
+                          multiple
+                          onChange={(e) => {
+                            const next = [
+                              ...files,
+                              ...Array.from(e.target.files ?? [], (file) => ({ name: 'file', file })),
+                            ];
+                            e.target.value = '';
+                            if (next.length > 20 || next.reduce((s, x) => s + x.file.size, 0) > 10485760)
+                              return alert('文件不能超过 20 个，合计最多 10 MB');
+                            setFiles(next);
+                          }}
+                        />
+                      </>
+                    )}
+                  </>
                 ) : (
                   value.mode !== 'none' && (
-                    <Field
-                      multiline
-                      placeholder="Request body"
-                      value={value.body}
-                      onValue={(body) => patch({ body })}
+                    <JsonEditor
+                      plain={value.mode === 'text'}
+                      text={value.body}
+                      change={(body) => patch({ body })}
+                      dark={dark}
                     />
                   )
                 )}
@@ -273,7 +353,11 @@ export function Editor({
             ) : (
               <>
                 <p>{panel === 'Params' ? 'Query' : panel === 'Vars' ? 'Request Variables' : 'Headers'}</p>
-                <Pairs rows={value[field]} onChange={(rows) => patch({ [field]: rows })} />
+                <Pairs
+                  variables={field === 'vars'}
+                  rows={value[field]}
+                  onChange={(rows) => patch({ [field]: rows })}
+                />
               </>
             )}
           </div>
@@ -319,6 +403,8 @@ export function Editor({
               </div>
               {content.length > 100000 || raw || view === 'Headers' ? (
                 <pre>{content}</pre>
+              ) : /^[\s]*[\[{]/.test(content) ? (
+                <JsonEditor dark={dark} text={content} />
               ) : (
                 <Code text={content} />
               )}

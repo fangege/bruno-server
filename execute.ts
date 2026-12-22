@@ -7,7 +7,8 @@ import { isIP } from 'node:net';
 import ipaddr from 'ipaddr.js';
 import { Problem, type Data } from './model.ts';
 
-export function prepare(input: Data, layers: Data['vars'][]) {
+export type Upload = { name: string; filename: string; bytes: string };
+export function prepare(input: Data, layers: Data['vars'][], files: Upload[] = []) {
   const { interpolate } = resolver([...layers, input.vars]);
   let url: URL;
   const raw = interpolate(input.url);
@@ -52,7 +53,7 @@ export function prepare(input: Data, layers: Data['vars'][]) {
     headers.authorization =
       'Basic ' + Buffer.from(user + ':' + interpolate(input.password)).toString('base64');
   }
-  let body = '';
+  let body: string | Buffer = '';
   if (!['GET', 'HEAD'].includes(input.method) && input.mode !== 'none') {
     if (input.mode === 'form' || input.mode === 'multipart') {
       const entries = input.form
@@ -80,10 +81,35 @@ export function prepare(input: Data, layers: Data['vars'][]) {
           '--' +
           boundary +
           '--\r\n';
+        if (files.length) {
+          const closing = '--' + boundary + '--\r\n';
+          const parts = [Buffer.from(body.slice(0, -closing.length))];
+          let total = 0;
+          for (const file of files) {
+            const bytes = Buffer.from(file.bytes, 'base64');
+            total += bytes.length;
+            if (total > 10 * 1024 * 1024) throw new Problem('文件合计不能超过 10 MB');
+            const escape = (s: string) => s.replace(/[\r\n"]/g, encodeURIComponent);
+            parts.push(
+              Buffer.from(
+                '--' +
+                  boundary +
+                  '\r\nContent-Disposition: form-data; name="' +
+                  escape(file.name) +
+                  '"; filename="' +
+                  escape(file.filename) +
+                  '"\r\nContent-Type: application/octet-stream\r\n\r\n',
+              ),
+              bytes,
+              Buffer.from('\r\n'),
+            );
+          }
+          body = Buffer.concat([...parts, Buffer.from(closing)]);
+        }
       }
     } else body = interpolate(input.body);
   }
-  if (body && input.mode === 'json') {
+  if (typeof body === 'string' && body && input.mode === 'json') {
     try {
       JSON.parse(body);
     } catch {

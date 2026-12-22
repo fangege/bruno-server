@@ -1,8 +1,38 @@
 # 外部 Agent 操作 Bruno Web
 
-通过本机 stdio 连接。客户端启动 Node.js 24 进程，进程只向本机 Bruno Web API 发请求，不读取数据库配置。无需模型 Key 或额外监听端口。当前没有远程 MCP HTTP 入口。
+## 远程接入（Streamable HTTP）
 
-## 接入
+在部署节点运行一个 Bruno Web 进程即可提供 /mcp。外部 Agent 只需支持 Streamable HTTP，无需安装 Node.js、复制项目或配置数据库。所有客户端使用同一套集合。当前为无状态模式，不提供旧版 /sse 端点。直接用浏览器 GET 打开 /mcp 会返回 405，这是预期行为。
+
+### 节点配置
+
+在项目目录使用 Node.js 24 执行 `npm ci`。按 README 设置 DB_DSN。如果已有加密变量，启动前务必恢复相同的 .bruno-key 或 BRUNO_SECRET_KEY。以下为可信内网部署示例，可在节点的环境变量或 .env.local 中配置，保存后执行 `npm start`。
+
+```dotenv
+PORT=3100
+BRUNO_MCP_HOST=0.0.0.0
+BRUNO_MCP_WRITE=1
+```
+
+- 默认 BRUNO_MCP_HOST 为 127.0.0.1，改为 0.0.0.0 后可通过部署节点任意 IPv4 网卡上的可达地址连接。远程仅允许 /mcp，Web 页面和 /api 仍限回环地址。不要将本机无登录管理接口反向代理到外部。
+- 不设 BRUNO_MCP_TOKEN 时所有能访问该端口的 Agent 都有相同权限。只在可信网络内使用此方式，并限制防火墙来源。BRUNO_MCP_WRITE 默认 0，仅提供查询。设为 1 可创建、修改整个工作区。此项不会开启请求执行。
+- 如需共享凭据，在节点设置 BRUNO_MCP_TOKEN，客户端传 Authorization 请求头，值为 Bearer 加空格和令牌。跨不可信网络时使用 HTTPS，仅将 /mcp 路径转发到本机 3100 端口。已有 HTTPS 反向代理在同一节点时可保留默认回环监听。
+- 标准 Agent 通常不会发送 Origin。带 Origin 的客户端需要将其页面来源加入 BRUNO_MCP_ALLOWED_ORIGINS，例如 https://agent.example.org，可用英文逗号分隔，不能带路径。该项与请求代理的 ALLOWED_ORIGINS 不同。
+- 远程模式下写入、执行许可在服务节点上配置，客户端设置环境变量无法提升权限。stdio 模式下这些许可仍在各自的客户端进程设置。
+
+### Agent 配置
+
+将示例地址替换成节点实际 IP 或域名。Codex 可使用 [TOML](./mcp.remote.example.toml) 或以下命令。已配置同名 stdio 服务时，可改用 bruno-remote 作为名称。
+
+```sh
+codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
+```
+
+若启用令牌，客户端设置同名环境变量后，在命令末尾加 `--bearer-token-env-var BRUNO_MCP_TOKEN`。支持 mcpServers 的客户端可使用 [JSON 示例](./mcp.remote.example.json)。重连后调用 bruno_list 验证。新建和修改后在 Web 集合栏刷新即可查看。
+
+## 本机接入（stdio）
+
+本地客户端也可继续使用 stdio 入口，直接调用本机 Web API，不需要 HTTP MCP 令牌。这是本机进程权限，不受远程访问设置限制。
 
 1. 在 bruno-server 目录安装依赖并运行 `npm start`。如果已经有最新的 Web 服务在运行，可跳过。
 2. 将 [JSON 示例](./mcp.example.json) 的 bruno 项合入支持 mcpServers 的客户端，或把 [TOML 示例](./mcp.example.toml) 合入使用 mcp_servers 的配置。示例使用本机路径，换机器时修改 args。若客户端找不到 node，请将 command 改为 node.exe 的绝对路径。无需把 .env.local 或数据库密码交给客户端。
@@ -40,7 +70,7 @@
 
 ## 可选发送
 
-在客户端的 env 中同时配置以下两项，重连后生效。
+HTTP 模式在服务端、stdio 模式在客户端的 env 中同时配置以下两项，重连后生效。
 
 ```text
 BRUNO_MCP_RUN=42:3:7,51:1:0

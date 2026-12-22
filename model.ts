@@ -1,6 +1,16 @@
 import { z } from 'zod';
 export const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'] as const;
-export const rows = z.array(z.object({ name: z.string(), value: z.string(), enabled: z.boolean() })).max(500);
+export const rows = z
+  .array(
+    z.object({
+      name: z.string(),
+      value: z.string(),
+      enabled: z.boolean(),
+      secret: z.boolean().optional(),
+      stored: z.boolean().optional(),
+    }),
+  )
+  .max(500);
 export const data = z.object({
   method: z.enum(methods),
   url: z.string(),
