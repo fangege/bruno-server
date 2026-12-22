@@ -66,7 +66,7 @@ export async function suite(
   api: Api,
   opts: Options,
   signal: AbortSignal,
-  grants: { workspaces: Set<number>; scopes: Set<string>; runs: Set<string> },
+  grants: { executeAll: boolean; scopes: Set<string>; runs: Set<string> },
   origin: string,
 ) {
   const ws = opts.workspaceId;
@@ -124,7 +124,7 @@ export async function suite(
   const environment = envId ? find(envId) : undefined;
   if (environment && (environment.kind !== 'environment' || environment.parent_id !== collectionId))
     throw new ToolError('环境不属于目标集合');
-  const scoped = grants.workspaces.has(ws) || grants.scopes.has([ws, collectionId, envId].join(':'));
+  const scoped = grants.executeAll || grants.scopes.has([ws, collectionId, envId].join(':'));
   // Validate every step before sending any request.
   for (const { node, example } of steps) {
     const parents = parentsFor(list, node.parent_id);

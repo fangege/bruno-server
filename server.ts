@@ -340,7 +340,7 @@ app.post(['/api/send', '/api/test-send'], async (req, res) => {
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
   if (stored && (hasScripts(request) || parents.some(hasScripts)))
-    throw new Problem('旧版发送工具不执行脚本，请配置工作区或集合执行授权并使用 bruno_run_request');
+    throw new Problem('旧版发送工具不执行脚本，请配置全局或集合执行授权并使用 bruno_run_request');
   const config = prepare(
     stored ? request.data : { ...v.data, vars: mergeSecrets(v.data.vars, request.data.vars) },
     layers,

@@ -26,16 +26,9 @@ export function createBrunoMcp(port: number) {
   if ([...scopes].some((v) => !/^\d+:\d+:\d+$/.test(v)))
     throw Error('BRUNO_MCP_SCOPES 格式为 workspaceId:collectionId:environmentId');
   const readCode = process.env.BRUNO_MCP_READ_CODE === '1';
-  const workspaces = new Set<number>();
-  if (process.env.BRUNO_MCP_EXECUTE === '1') {
-    for (const value of (process.env.BRUNO_MCP_WORKSPACES ?? '').split(',')) {
-      if (!/^[1-9][0-9]*$/.test(value.trim()) || !Number.isSafeInteger(Number(value)))
-        throw Error('BRUNO_MCP_EXECUTE=1 需要 BRUNO_MCP_WORKSPACES 指定工作区 ID，多个用英文逗号分隔');
-      workspaces.add(Number(value));
-    }
-  }
-  const grants = { workspaces, scopes, runs };
-  const enabled = runs.size || scopes.size || workspaces.size;
+  const executeAll = process.env.BRUNO_MCP_EXECUTE === '1';
+  const grants = { executeAll, scopes, runs };
+  const enabled = executeAll || runs.size || scopes.size;
   const origin = enabled ? process.env.BRUNO_MCP_ORIGIN : undefined;
   if (enabled && !origin) throw Error('开启 MCP 执行需要配置 BRUNO_MCP_ORIGIN');
   if (origin && (!/^https?:/.test(origin) || !URL.canParse(origin) || origin !== new URL(origin).origin))

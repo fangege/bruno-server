@@ -107,17 +107,16 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 ```dotenv
 BRUNO_MCP_WRITE=1
 BRUNO_MCP_EXECUTE=1
-BRUNO_MCP_WORKSPACES=1,2
 BRUNO_MCP_ORIGIN=https://test.example.org
 BRUNO_MCP_READ_CODE=0
 ```
 
 运行 `docker compose up -d --build --force-recreate --wait`，重新连接 Agent。上面的配置会提供 22 个工具。BRUNO_MCP_ORIGIN 填写待测业务服务的来源。
 
-- 工作区授权需要同时设置 BRUNO_MCP_EXECUTE=1 和 BRUNO_MCP_WORKSPACES。后者填写一个或多个正整数 ID，英文逗号分隔。授权涵盖这些工作区内现有和新建的所有集合、全部所属环境及无环境执行。建议给 Agent 单独建测试工作区。开启时缺少有效 ID 或目标来源会阻止启动。
-- 只想授权指定集合和环境时，省略以上两个变量，改用 BRUNO_MCP_SCOPES=1:12:7。多种授权同时配置时取并集。BRUNO_MCP_EXECUTE=0 仅关闭工作区授权，完全停用执行还需清空 BRUNO_MCP_SCOPES 和 BRUNO_MCP_RUN。
+- BRUNO_MCP_EXECUTE=1 允许所有能访问 MCP 的客户端执行所有工作区中现有和新建的集合、请求、脚本及示例，可使用集合所属的任何环境。此时 SCOPES 不会缩小执行范围。必须配置 BRUNO_MCP_ORIGIN。
+- 只想授权指定集合和环境时，保持 BRUNO_MCP_EXECUTE=0，使用 BRUNO_MCP_SCOPES=1:12:7。多种授权同时配置时取并集。BRUNO_MCP_EXECUTE=0 仅关闭全局执行，完全停用执行还需清空 BRUNO_MCP_SCOPES 和 BRUNO_MCP_RUN。
 - SCOPES 按 **工作区 ID:集合 ID:环境 ID** 授权，英文逗号分隔。0 环境表示不选环境。没有通配符。只给可信测试集合授权，许可涵盖该集合未来新增的请求、脚本和示例。脚本可能修改请求和路径，解析后的目标必须匹配 ORIGIN（单个协议、域名和端口，不含路径）。私网还须配置 ALLOWED_ORIGINS。默认不开启执行。
-- WORKSPACES 和 SCOPES 仅限制执行，WRITE 仍是跨工作区的写权限，包括修改脚本和删除示例或 JS 文件。READ_CODE=1 会向有读取权限的客户端提供各工作区脚本和 JS 源码，请勿在源码中填写凭据。默认 bruno_get、bruno_list_examples 只给出代码是否存在及字段摘要。未配置令牌的远程 MCP 不能区分客户端，部署时请限制访问来源并配置 BRUNO_MCP_TOKEN。
+- EXECUTE 和 SCOPES 仅限制执行，WRITE 仍是跨工作区的写权限，包括修改脚本和删除示例或 JS 文件。READ_CODE=1 会向有读取权限的客户端提供各工作区脚本和 JS 源码，请勿在源码中填写凭据。默认 bruno_get、bruno_list_examples 只给出代码是否存在及字段摘要。未配置令牌的远程 MCP 不能区分客户端，部署时请限制访问来源并配置 BRUNO_MCP_TOKEN。
 - 旧版 BRUNO_MCP_RUN 和 bruno_run、bruno_batch_run 保留。精确授权项只允许无脚本的基础请求，不授权示例、公共模块或父级脚本。新版工具执行前校验全批权限，发送时校验请求、父级、变量和模块版本。新旧客户端和服务应一起升级。
 
 |工具|参数和行为|
