@@ -41,3 +41,13 @@ CREATE TABLE IF NOT EXISTS bruno_order (
  position_index INT UNSIGNED NOT NULL,
  FOREIGN KEY (node_id) REFERENCES bruno_nodes(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS bruno_cookie_jars (
+ workspace_id INT UNSIGNED NOT NULL,
+ session_hash BINARY(32) NOT NULL,
+ payload MEDIUMBLOB NOT NULL,
+ expires_at DATETIME NOT NULL,
+ PRIMARY KEY (workspace_id,session_hash),
+ INDEX cookie_expiry (expires_at),
+ FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE
+) ENGINE=InnoDB;

@@ -6,7 +6,7 @@
 
 ### 节点配置
 
-在项目目录使用 Node.js 24 执行 `npm ci`。按 README 设置 DB_DSN。如果已有加密变量，启动前务必恢复相同的 .bruno-key 或 BRUNO_SECRET_KEY。以下为可信内网部署示例，可在节点的环境变量或 .env.local 中配置，保存后执行 `npm start`。
+在项目目录使用 Node.js 24 执行 `npm ci`。按 README 设置 DB_DSN 和 BRUNO_SECRET_KEY。升级时复用原密钥。以下为可信内网部署示例，可在节点的环境变量或 .env.local 中配置，保存后执行 `npm start`。
 
 ```dotenv
 PORT=3100

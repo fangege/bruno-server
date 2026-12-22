@@ -1,3 +1,4 @@
+import { empty } from './model.ts';
 import { testMcp, testRemoteMcp, testWorkspaces } from './mcp-test.mjs';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -42,21 +43,23 @@ const mock = http
 await once(mock, 'listening');
 const target = 'http://127.0.0.1:' + mock.address().port;
 const root = 'http://127.0.0.1:3197';
-const server = spawn(process.execPath, ['--env-file-if-exists=.env.local', 'server.ts'], {
-  env: {
-    ...process.env,
-    PORT: '3197',
-    BRUNO_WEB_ORIGIN: '',
-    BRUNO_WEB_PASSWORD: '',
-    ALLOWED_ORIGINS: target,
-    BRUNO_MCP_HOST: '127.0.0.1',
-    BRUNO_MCP_WRITE: '1',
-    BRUNO_MCP_TOKEN: '',
-    BRUNO_MCP_RUN: '',
-    BRUNO_MCP_ALLOWED_ORIGINS: 'https://agent.example.org',
-  },
-  stdio: ['ignore', 'pipe', 'inherit'],
-});
+const startServer = (port) =>
+  spawn(process.execPath, ['--env-file-if-exists=.env.local', 'server.ts'], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      BRUNO_WEB_ORIGIN: '',
+      BRUNO_WEB_PASSWORD: '',
+      ALLOWED_ORIGINS: target,
+      BRUNO_MCP_HOST: '127.0.0.1',
+      BRUNO_MCP_WRITE: '1',
+      BRUNO_MCP_TOKEN: '',
+      BRUNO_MCP_RUN: '',
+      BRUNO_MCP_ALLOWED_ORIGINS: 'https://agent.example.org',
+    },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+const server = startServer(3197);
 const name = 'test-' + randomUUID();
 const title = (s) => page.getByTitle(s, { exact: true });
 const input = (s) => page.getByPlaceholder(s, { exact: true });
@@ -320,6 +323,7 @@ try {
   await button('导入为新集合').click();
   await title(importedName).waitFor();
   console.log('PASS: folding, reordering, file bytes, cookies, secret masking and send, cURL and Postman');
+  await testReplicas(dup.id);
   await testMcp(rootNode, target, tree);
   await testRemoteMcp(rootNode, root);
   await testWorkspaces(page, root, rootNode, target);
@@ -330,6 +334,13 @@ try {
 } finally {
   try {
     if (ready) {
+      const session = await page.evaluate(() => sessionStorage.brunoSession).catch(() => null);
+      if (session)
+        await fetch(root + '/api/cookies', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ session, action: 'clear' }),
+        });
       for (const n of (await tree()).filter(
         (n) => [name, importedName].includes(n.name) && n.kind === 'collection',
       )) {
@@ -347,5 +358,69 @@ try {
     server.kill();
     mock.close();
     await browser.close();
+  }
+}
+
+async function testReplicas(requestId) {
+  const replica = 'http://127.0.0.1:3198';
+  const session = randomUUID();
+  async function post(host, path, body) {
+    const r = await fetch(host + '/api/' + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ session, ...body }),
+    });
+    assert.equal(r.status, 200, path);
+    return r.json();
+  }
+  const send = (host) =>
+    post(host, 'send', { requestId, environmentId: null, data: { ...empty, url: target + '/replicas' } });
+  const list = (host) => post(host, 'cookies', { action: 'list' });
+  async function withReplica(fn) {
+    const child = startServer(3198);
+    try {
+      await Promise.race([
+        once(child.stdout, 'data'),
+        once(child, 'exit').then(() => {
+          throw Error('replica failed');
+        }),
+      ]);
+      await fn();
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const closed = once(child, 'exit');
+        child.kill();
+        await closed;
+      }
+    }
+  }
+  try {
+    await withReplica(async () => {
+      await send(root);
+      assert.equal(received.cookie, undefined);
+      await send(replica);
+      assert.equal(received.cookie, 'bruno_smoke=test');
+      await Promise.all(
+        Array.from({ length: 6 }, (_, i) =>
+          post(i % 2 ? replica : root, 'cookies', {
+            action: 'set',
+            url: target,
+            cookie: 's' + i + '=value; Path=/',
+          }),
+        ),
+      );
+      assert.equal((await list(root)).length, 7);
+      assert.deepEqual(await post(replica, 'cookies', { action: 'list', session: randomUUID() }), []);
+    });
+    await withReplica(async () => {
+      assert.equal((await list(replica)).length, 7);
+      await send(replica);
+      for (let i = 0; i < 6; i++) assert.ok(received.cookie.includes('s' + i + '=value'));
+      await post(replica, 'cookies', { action: 'clear' });
+      assert.deepEqual(await list(root), []);
+    });
+    console.log('PASS: cross-instance Set-Cookie, concurrent updates, session isolation, restart and clear');
+  } finally {
+    await post(root, 'cookies', { action: 'clear' });
   }
 }

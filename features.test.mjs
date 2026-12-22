@@ -4,7 +4,8 @@ import { parseCollection } from './imports.ts';
 import { exportCurl, parseCurl } from './curl.ts';
 import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
 import { randomBytes } from 'node:crypto';
-import { jarFor, cookies } from './cookies.ts';
+import { CookieJar } from 'tough-cookie';
+import { snapshot, cookies } from './cookies.ts';
 test('secret ciphertext, masking and authenticated decryption', () => {
   process.env.BRUNO_SECRET_KEY = randomBytes(32).toString('base64');
   const rows = [{ name: 'x', value: 'plaintext-value', secret: true, enabled: true }];
@@ -48,9 +49,22 @@ test('curl roundtrip and reject shell operations', () => {
 });
 test('cookie isolation, domain matching and removal', async () => {
   const session = crypto.randomUUID();
-  await cookies({ session, action: 'set', url: 'https://example.org', cookie: 'test=abc; Path=/' });
-  assert.equal(await jarFor(session).getCookieString('https://other.org'), '');
-  assert.equal(await jarFor(crypto.randomUUID()).getCookieString('https://example.org'), '');
-  await cookies({ session, action: 'remove', domain: 'example.org', path: '/', key: 'test' });
-  assert.equal(await jarFor(session).getCookieString('https://example.org'), '');
+  const jar = new CookieJar();
+  await cookies(jar, { session, action: 'set', url: 'https://example.org', cookie: 'test=abc; Path=/' });
+  assert.equal(await jar.getCookieString('https://other.org'), '');
+  assert.equal(await new CookieJar().getCookieString('https://example.org'), '');
+  await cookies(jar, { session, action: 'remove', domain: 'example.org', path: '/', key: 'test' });
+  assert.equal(await jar.getCookieString('https://example.org'), '');
+});
+
+test('Cookie Max-Age is anchored on receipt and expired values are discarded', async () => {
+  const jar = new CookieJar();
+  const now = Date.now();
+  await jar.setCookie('a=secret; Max-Age=10', 'https://example.org/');
+  await jar.setCookie('b=secret; Max-Age=0', 'https://example.org/');
+  const state = snapshot(jar, now);
+  assert.equal(state.cookies.length, 1);
+  const restored = CookieJar.deserializeSync(state);
+  assert.equal(snapshot(restored, now + 9000).cookies.length, 1);
+  assert.equal(snapshot(restored, now + 11000).cookies.length, 0);
 });

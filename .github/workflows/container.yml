@@ -24,6 +24,7 @@ jobs:
           {
             echo "MYSQL_PASSWORD=$db"
             echo "DB_DSN=dsn://bruno:$db@tcp(mysql:3306)/bruno"
+            echo "BRUNO_SECRET_KEY=$(openssl rand -base64 32)"
             echo "BRUNO_WEB_PASSWORD=$(openssl rand -hex 24)"
             echo "BRUNO_MCP_TOKEN=$(openssl rand -hex 24)"
           } >> "$GITHUB_ENV"
@@ -44,6 +45,17 @@ jobs:
             "$url/mcp" | jq -e '.result.content[0].text | fromjson | [.results[].action] == ["create","create"]'
           curl -fsS -u "bruno:$BRUNO_WEB_PASSWORD" "$url/api/tree" | jq -e 'length == 2'
           docker compose exec -T bruno sh -c 'test ! -e .env.local && test ! -e .bruno-key && test "$(id -u)" != 0'
+      - name: Check session survives a read-only container replacement
+        run: |
+          endpoint="$BRUNO_WEB_ORIGIN/api/cookies"
+          session=$(cat /proc/sys/kernel/random/uuid)
+          cookies() {
+            curl -fsS -u "bruno:$BRUNO_WEB_PASSWORD" -H 'Content-Type: application/json' \
+              -d "{\"session\":\"$session\",\"action\":\"$1\",\"url\":\"https://example.org\",\"cookie\":\"ci=test; Path=/\"}" "$endpoint" | jq -e '.[0].key == "ci" and (.[0] | has("value") | not)'
+          }
+          cookies set
+          docker compose up -d --no-deps --force-recreate --wait --wait-timeout 90 bruno
+          cookies list
       - if: failure()
         run: docker compose logs bruno --tail 50
       - if: always()

@@ -1,26 +1,25 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
 import { Problem, type Data } from './model.ts';
 type Rows = Data['vars'];
-let key: Buffer | undefined;
-function master(create: boolean) {
-  if (key) return key;
-  const file = process.env.BRUNO_KEY_FILE || new URL('./.bruno-key', import.meta.url);
-  let encoded = process.env.BRUNO_SECRET_KEY;
-  if (!encoded) {
-    try {
-      encoded = readFileSync(file, 'utf8').trim();
-    } catch (e) {
-      if (!create || (e as NodeJS.ErrnoException).code !== 'ENOENT')
-        throw new Problem('找不到加密密钥，请恢复 .bruno-key 或 BRUNO_SECRET_KEY');
-      encoded = randomBytes(32).toString('base64');
-      writeFileSync(file, encoded, { flag: 'wx', mode: 0o600 });
-    }
-  }
+export function master() {
+  const encoded = process.env.BRUNO_SECRET_KEY?.trim();
+  if (!encoded) throw new Problem('请设置 BRUNO_SECRET_KEY，已有数据请使用原 .bruno-key 的内容');
   const bytes = Buffer.from(encoded, 'base64');
-  if (bytes.length !== 32) throw new Problem('BRUNO_SECRET_KEY 应为 32 字节随机密钥的 Base64');
-  key = bytes;
-  return key;
+  if (bytes.length !== 32 || bytes.toString('base64').replace(/=+$/, '') !== encoded.replace(/=+$/, ''))
+    throw new Problem('BRUNO_SECRET_KEY 应为 32 字节随机密钥的 Base64');
+  return bytes;
+}
+export function encrypt(value: string, context: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', master(), iv);
+  cipher.setAAD(Buffer.from(context));
+  return Buffer.concat([iv, cipher.update(value, 'utf8'), cipher.final(), cipher.getAuthTag()]);
+}
+export function decrypt(raw: Buffer, context: string) {
+  const cipher = createDecipheriv('aes-256-gcm', master(), raw.subarray(0, 12));
+  cipher.setAAD(Buffer.from(context));
+  cipher.setAuthTag(raw.subarray(-16));
+  return Buffer.concat([cipher.update(raw.subarray(12, -16)), cipher.final()]).toString('utf8');
 }
 export function mask(rows: Rows) {
   return rows.map((r) => (r.secret ? { ...r, value: '', stored: true } : r));
@@ -39,15 +38,7 @@ export function mergeSecrets(rows: Rows, previous: Rows = []): Rows {
 export function seal(rows: Rows) {
   return rows.map((r) => {
     if (!r.secret) return r;
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', master(true), iv);
-    cipher.setAAD(Buffer.from(r.name));
-    const encrypted = Buffer.concat([
-      iv,
-      cipher.update(r.value, 'utf8'),
-      cipher.final(),
-      cipher.getAuthTag(),
-    ]);
+    const encrypted = encrypt(r.value, r.name);
     return { ...r, stored: true, value: 'enc:v1:' + encrypted.toString('base64') };
   });
 }
@@ -56,13 +47,6 @@ export function unlock(rows: Rows): Rows {
     if (!r.secret) return r;
     if (!r.value.startsWith('enc:v1:')) throw new Problem('敏感变量格式异常');
     const raw = Buffer.from(r.value.slice(7), 'base64');
-    const cipher = createDecipheriv('aes-256-gcm', master(false), raw.subarray(0, 12));
-    cipher.setAAD(Buffer.from(r.name));
-    cipher.setAuthTag(raw.subarray(-16));
-    return {
-      ...r,
-      stored: false,
-      value: Buffer.concat([cipher.update(raw.subarray(12, -16)), cipher.final()]).toString('utf8'),
-    };
+    return { ...r, stored: false, value: decrypt(raw, r.name) };
   });
 }

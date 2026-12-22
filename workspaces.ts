@@ -9,11 +9,16 @@ export async function migrateWorkspaces(pool: Pool) {
   if (cols[0].Type.startsWith('tinyint'))
     await pool.query('ALTER TABLE bruno_globals MODIFY id INT UNSIGNED NOT NULL');
   const [nodes] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM bruno_nodes LIKE 'workspace_id'");
-  if (!nodes.length)
+  if (nodes.length) return;
+  try {
     await pool.query(`ALTER TABLE bruno_nodes
  ADD workspace_id INT UNSIGNED NOT NULL DEFAULT 1,
  ADD INDEX workspace_tree (workspace_id,parent_id),
  ADD FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE`);
+  } catch (error) {
+    // Another replica may have finished this atomic ALTER after our schema check.
+    if ((error as { code?: string }).code !== 'ER_DUP_FIELDNAME') throw error;
+  }
 }
 
 const name = z.string().trim().min(1).max(100);

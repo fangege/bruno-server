@@ -2,8 +2,8 @@ import { mountWorkspaces, migrateWorkspaces } from './workspaces.ts';
 import { applyBatch, checkParent, BatchConflict } from './batch.ts';
 import { webAccess } from './access.ts';
 import { mountMcp } from './mcp-http.ts';
-import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
-import { jarFor, cookieInput, cookies } from './cookies.ts';
+import { master, seal, unlock, mask, mergeSecrets } from './secrets.ts';
+import { cookieStore, cookieInput, purgeExpired } from './cookies.ts';
 import express from 'express';
 import mysql, { type RowDataPacket, type ResultSetHeader } from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
@@ -15,6 +15,7 @@ import { execute, prepare } from './execute.ts';
 import { databaseConfig } from './database.ts';
 
 const env = process.env;
+master();
 const pool = mysql.createPool({
   ...databaseConfig(),
   connectionLimit: 6,
@@ -23,6 +24,9 @@ const pool = mysql.createPool({
 for (const sql of (await readFile(new URL('./schema.sql', import.meta.url), 'utf8')).split(';'))
   if (sql.trim()) await pool.query(sql);
 await migrateWorkspaces(pool);
+const cleanup = () => purgeExpired(pool).catch(() => console.warn('过期 Cookie 清理失败'));
+void cleanup();
+setInterval(cleanup, 60_000).unref();
 const port = z.coerce
   .number()
   .int()
@@ -93,9 +97,10 @@ app.post('/api/curl', async (req, res) => {
   if (typeof req.body.text === 'string') res.json(parseCurl(req.body.text));
   else res.json({ text: exportCurl(data.parse(req.body.data)) });
 });
-app.post('/api/cookies', async (req, res) =>
-  res.json(await cookies(cookieInput.parse(req.body), res.locals.workspaceId)),
-);
+app.post('/api/cookies', async (req, res) => {
+  const input = cookieInput.parse(req.body);
+  res.json(await cookieStore(pool, res.locals.workspaceId, input.session).manage(input));
+});
 app.post('/api/order', async (req, res) => {
   const { parent_id, ids } = z.object({ parent_id: id.nullable(), ids: z.array(id).min(1) }).parse(req.body);
   const conn = await pool.getConnection();
@@ -234,9 +239,9 @@ app.post('/api/send', async (req, res) => {
     layers,
     stored ? [] : v.files,
   );
-  const jar = !stored && v.session ? jarFor(v.session, res.locals.workspaceId) : undefined;
+  const jar = !stored && v.session ? cookieStore(pool, res.locals.workspaceId, v.session) : undefined;
   if (jar && !config.headers.cookie) {
-    const cookie = await jar.getCookieString(config.url.href);
+    const cookie = await jar.header(config.url.href);
     if (cookie) config.headers.cookie = cookie;
   }
   if (stored && config.url.origin !== v.expectedOrigin) throw new Problem('目标来源不匹配');
@@ -247,10 +252,15 @@ app.post('/api/send', async (req, res) => {
     if (error instanceof Problem) throw error;
     throw new Problem(signal.aborted ? '请求超时或取消' : '发送失败：' + (error.code || '目标无响应'));
   });
-  if (jar)
-    for (const cookie of result.headers['set-cookie'] ?? [])
-      await jar.setCookie(cookie, config.url.href, { ignoreError: true });
   let warning = '';
+  const incoming = result.headers['set-cookie'];
+  if (jar && incoming?.length) {
+    try {
+      await jar.receive(config.url.href, incoming);
+    } catch {
+      warning = '请求已发送，但响应 Cookie 未保存。';
+    }
+  }
   try {
     await pool.execute('INSERT INTO bruno_history (request_id,method,status,duration) VALUES (?,?,?,?)', [
       request.id,
@@ -259,7 +269,7 @@ app.post('/api/send', async (req, res) => {
       result.duration,
     ]);
   } catch {
-    warning = '请求已发送，但历史记录未保存';
+    warning += '请求已发送，但历史记录未保存';
   }
   if (stored) {
     const { status, duration, size } = result;

@@ -12,24 +12,33 @@
 
 使用 GET /api/workspaces 列出工作区，POST 同一路径创建（name），PUT /api/workspaces/:id 重命名，DELETE 同一路径删除（都传 name 和 version）。其余数据 API 统一用请求头 `X-Workspace-Id` 指定目标，缺省为 1。MCP 用法见 [MCP.md](./MCP.md)。
 
+## 无状态部署
+
+所有应用实例使用同一个 MySQL 库、同一份 BRUNO_SECRET_KEY 和一致的 Web、MCP、目标来源配置。负载均衡无需会话粘滞。应用容器可用只读文件系统，无需共享磁盘。重启不恢复进行中的请求，写操作超时后先核对结果。
+
+- 从旧版升级时，先把原 .bruno-key 或 BRUNO_KEY_FILE 指向的文件内容放入 BRUNO_SECRET_KEY。旧版 Docker 默认密钥在 /app/data/.bruno-key，更新容器前请从旧实例安全取出并备份。不要生成替代密钥。旧版进程内存里的 Cookie 无法迁移，需要重新登录一次。
+- 全新部署时，一次性运行 `openssl rand -base64 32` 生成密钥，保存到密钥管理系统或本地忽略的环境文件，并让所有副本复用。服务启动时校验密钥格式，不再自动生成或读取密钥文件。
+- Cookie 按工作区和浏览器会话加密存入 MySQL。单个 Cookie 遵循自身有效期，整个会话闲置 24 小时失效，服务每分钟分批清理。每个会话最多 500 条、序列化后最多 1 MB。工作区删除后关联会话一并删除。
+
 ## Docker 部署
 
-安装 Docker Compose v2。复制 `deploy.env.example` 为 `.env`，填写现有 MySQL 的 DB_DSN、浏览器实际访问的 BRUNO_WEB_ORIGIN（如 `https://bruno.example.org` 或 `http://192.168.1.100:3100`，无末尾斜杠）、BRUNO_WEB_PASSWORD 和独立的 BRUNO_MCP_TOKEN。已有加密数据时请先将原 .bruno-key 内容设置为 BRUNO_SECRET_KEY。若数据库在宿主机，容器内地址用 host.docker.internal。不要将真实配置提交到 Git。
+安装 Docker Compose v2。复制 `deploy.env.example` 为 `.env`，填写现有 MySQL 的 DB_DSN、浏览器实际访问的 BRUNO_WEB_ORIGIN（如 `https://bruno.example.org` 或 `http://192.168.1.100:3100`，无末尾斜杠）、BRUNO_WEB_PASSWORD、独立的 BRUNO_MCP_TOKEN 和 BRUNO_SECRET_KEY。若数据库在宿主机，容器内地址用 host.docker.internal。不要将真实配置提交到 Git。
 
 ```sh
 docker compose up -d --build --wait
 ```
 
-新环境也可同时启动 MySQL 8.4。设置 MYSQL_PASSWORD，并将 DB_DSN 填为 `dsn://bruno:相同密码@tcp(mysql:3306)/bruno`，执行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d --build --wait`。MySQL 不向宿主机发布端口。密码在首次创建数据卷时生效。应用密钥和数据库用独立卷保存，不要在有业务数据的节点上执行 down -v。
+新环境也可同时启动 MySQL 8.4。设置 MYSQL_PASSWORD，并将 DB_DSN 填为 `dsn://bruno:相同密码@tcp(mysql:3306)/bruno`，执行 `docker compose -f compose.yaml -f compose.mysql.yaml up -d --build --wait`。MySQL 不向宿主机发布端口。密码在首次创建数据卷时生效。MySQL 数据保存在独立卷中，不要在有业务数据的节点上执行 down -v。
 
 浏览器用用户名 `bruno` 和 BRUNO_WEB_PASSWORD 进行 HTTP Basic 认证。MCP 客户端连接同一来源的 `/mcp`，使用独立的 Bearer 令牌，默认只读。健康检查 `GET /healthz` 只返回数据库可用状态。容器用 BRUNO_PORT 配置宿主机端口，默认 3100。反向代理部署时设置 BRUNO_BIND_IP=127.0.0.1，保留原始 Host（含非默认端口）和 Authorization。跨网络使用 HTTPS，避免通过明文 HTTP 传递凭据。页面访问者可切换所有工作区并共享请求执行权限，请只授予可信人员。
 
 ## 本机启动
 
-在 `D:\code\bruno_web\bruno-server` 中运行。首次安装执行 `npm ci`。数据库只需设置一个环境变量 `DB_DSN`。以下为 PowerShell 示例，请替换示例账号和地址。
+在 `D:\code\bruno_web\bruno-server` 中运行。首次安装执行 `npm ci`。设置 `DB_DSN` 和 `BRUNO_SECRET_KEY`。以下为 PowerShell 示例，请替换示例账号和地址。
 
 ```powershell
 $env:DB_DSN = 'dsn://bruno:replace-me@tcp(127.0.0.1:3306)/bruno'
+$env:BRUNO_SECRET_KEY = '替换为已备份的 Base64 密钥'
 npm run db:check
 npm start
 ```
@@ -55,7 +64,7 @@ npm start
 - JSON 请求体和 100000 字符以内的 JSON 对象、数组响应使用 CodeMirror。点击行号旁的三角形折叠，或使用“全部折叠”和“全部展开”。较大响应按原文展示。
 - Body 选择 Multipart Form，选择文件后可以修改字段名。单次最多 20 个文件、合计 10 MB。文件只在浏览器的请求标签页内临时保留，关闭标签或刷新后需重新选择。不会将文件保存到集合或通过 MCP 执行。
 - 拖动同一层级的集合、文件夹和请求可以排序，搜索时禁用拖拽。跨层级移动请求请用“编辑 → 保存位置”。
-- Cookies 面板可查看名称与作用域、添加、更新、移除及清空 Cookie。按浏览器会话存放在服务进程内，重启后清空。显式 Cookie 请求头优先，MCP 不使用页面会话。
+- Cookies 面板可查看名称与作用域、添加、更新、移除及清空 Cookie。按工作区与浏览器会话隔离，重启后保留。显式 Cookie 请求头优先，MCP 不使用页面会话。
 - 顶部“导入 cURL”接受常用 POSIX 格式的单条命令，支持 -X、-H、-d、-u、-F 文本字段等。不会调用 shell 或读取本地文件。“导出 cURL”保留变量模板，屏蔽直接填写的常见认证值，省略会话 Cookie 和上传附件。分享前检查 URL、表单、请求头和正文中手写的私密内容。
 - “导入集合”支持 Postman v2 JSON、Bruno 导出 JSON 和包含 .bru 文件的目录。使用 npm 包 @usebruno/lang 解析，无需原版工程。每次作为新集合导入，支持常见 HTTP 请求、子目录、变量和 Bruno 环境文件。脚本、测试、附件和高级认证不会完整迁移，请核对后再发送。最多 1000 个文件、10 MB、2000 条记录。
 
@@ -63,7 +72,7 @@ npm start
 
 在变量行勾选“敏感”并保存。已存在的普通变量不会自动迁移。全局、集合、文件夹、环境和请求变量均可使用。服务用 AES-256-GCM 加密标记的值，读取配置时只返回占位状态。需要更新时直接输入新值。复制请求时需重新填写请求级加密变量。直接填在 Auth、Header、URL 或正文中的内容仍按原值保存，建议改为引用敏感变量。
 
-第一次保存加密变量时，服务会在项目目录生成 .bruno-key，已加入 Git 忽略列表。**请单独安全备份密钥**，迁移或重新部署时需恢复相同密钥。也可预先设置 BRUNO_SECRET_KEY 为 32 字节随机值的 Base64，多实例必须共用同一密钥。已有加密数据时请勿直接更换或删除密钥，否则无法解密。此功能保护数据库中的静态数据，能调用服务的客户端仍可通过发送请求使用变量，目标服务也可能在响应中回显它们。
+**请单独安全备份 BRUNO_SECRET_KEY**，迁移或重新部署时需恢复相同密钥。已有加密数据时请勿直接更换或删除密钥，否则无法解密。此功能保护数据库中的静态数据，能调用服务的客户端仍可通过发送请求使用变量，目标服务也可能在响应中回显它们。
 
 ## 使用范围
 
@@ -73,7 +82,7 @@ npm start
 
 ## 验证
 
-`npm run check` 执行类型检查。`npm test` 构建页面并启动临时服务（端口 3197）和本地回显端点，用无头浏览器测试新建、保存、刷新、发送、历史和冲突。测试会在配置的库内创建随机命名的临时集合并在 finally 清理。可通过 BROWSER_PATH 指定 Edge 或 Chromium 路径。
+`npm run check` 执行类型检查。`npm test` 构建页面并启动临时服务（端口 3197 和 3198）和本地回显端点，用无头浏览器测试新建、保存、刷新、发送、历史和冲突。测试会在配置的库内创建随机命名的临时集合并在 finally 清理。可通过 BROWSER_PATH 指定 Edge 或 Chromium 路径。
 
 ## MCP
 

@@ -61,7 +61,7 @@ export function Tools({
       </div>
       {kind === 'Cookies' ? (
         <>
-          <p>当前浏览器会话自动接收和发送 Cookie。服务重启后清空。</p>
+          <p>Cookie 按工作区和浏览器会话隔离。服务重启后保留，闲置 24 小时自动清理。</p>
           {entries.map((c, k) => (
             <div className="bar file" key={k}>
               <span>

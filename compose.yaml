@@ -15,11 +15,8 @@ services:
       BRUNO_MCP_RUN: "${BRUNO_MCP_RUN:-}"
       BRUNO_MCP_ORIGIN: "${BRUNO_MCP_ORIGIN:-}"
       BRUNO_MCP_ALLOWED_ORIGINS: "${BRUNO_MCP_ALLOWED_ORIGINS:-}"
-      BRUNO_SECRET_KEY: "${BRUNO_SECRET_KEY:-}"
+      BRUNO_SECRET_KEY: "${BRUNO_SECRET_KEY:?Set BRUNO_SECRET_KEY}"
       ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-}"
-    volumes:
-      - keys:/app/data
+    read_only: true
     extra_hosts:
       - "host.docker.internal:host-gateway"
-volumes:
-  keys:
