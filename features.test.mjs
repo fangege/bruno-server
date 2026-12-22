@@ -1,3 +1,5 @@
+import { generate, formats } from './web/generate.ts';
+import { empty } from './model.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCollection } from './imports.ts';
@@ -67,4 +69,34 @@ test('Cookie Max-Age is anchored on receipt and expired values are discarded', a
   const restored = CookieJar.deserializeSync(state);
   assert.equal(snapshot(restored, now + 9000).cookies.length, 1);
   assert.equal(snapshot(restored, now + 11000).cookies.length, 0);
+});
+
+test('code generation includes GET body, recursive variables, shell escaping and masks credentials', () => {
+  const row = (name, value) => ({ name, value, enabled: true });
+  const d = {
+    ...empty,
+    url: 'http://{{EdHost}}/test',
+    mode: 'json',
+    body: '{"q":"{{q}}","v":"{{s}}"}',
+    params: [row('a', '{{q}}')],
+    headers: [
+      row('X-Trace', '{{q}}'),
+      row('Cookie', 'private-cookie'),
+      { ...row('off', 'disabled'), enabled: false },
+    ],
+    vars: [row('q', "O'Neil")],
+  };
+  const layers = [
+    [row('EdHost', '{{host}}'), row('host', 'example.org'), { ...row('s', 'private-token'), secret: true }],
+  ];
+  for (const lang of Object.values(formats).flat()) {
+    const { code } = generate(d, layers, lang, true);
+    assert.ok(code.includes('example.org/test?a='));
+    assert.doesNotMatch(code, /private-|disabled/);
+  }
+  const parsed = parseCurl(generate(d, layers, 'curl', true).code);
+  assert.equal(JSON.parse(parsed.body).q, "O'Neil");
+  assert.equal(parsed.headers[0].value, "O'Neil");
+  assert.match(generate(d, layers, 'curl', false).code, /{{EdHost}}/);
+  assert.throws(() => generate({ ...d, vars: [row('EdHost', '{{EdHost}}')] }, layers, 'curl', true), /循环/);
 });

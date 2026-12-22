@@ -188,6 +188,37 @@ try {
   await page.getByLabel('Body format').selectOption('json');
   await page.locator('.inside .cm-content').click();
   await page.keyboard.insertText('{"id":17}');
+  await title('生成代码').click();
+  const snippet = page.locator('.codeDialog code');
+  const code = await snippet.innerText();
+  if (process.env.BRUNO_LAYOUT_TEST === '1')
+    await page.locator('.codeDialog').screenshot({ path: 'node_modules/code-view.png' });
+  assert.ok(
+    code.includes(target + '/orders?q=search') && code.includes('{"id":17}') && !code.includes('demo'),
+  );
+  await page.locator('.codeDialog .hljs-string').first().waitFor();
+  await page.getByLabel('Interpolate Variables').uncheck();
+  assert.ok((await snippet.innerText()).includes('{{baseUrl}}'));
+  await button('httpie').click();
+  assert.match(await snippet.innerText(), /^http /);
+  await button('wget').click();
+  assert.match(await snippet.innerText(), /^wget /);
+  await page.getByLabel('代码语言').selectOption('JavaScript');
+  assert.match(await snippet.innerText(), /await fetch/);
+  await button('axios').click();
+  assert.match(await snippet.innerText(), /await axios/);
+  await page.getByLabel('代码语言').selectOption('Python');
+  assert.match(await snippet.innerText(), /import requests/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await title('复制代码').click();
+  await page.getByText('已复制', { exact: true }).waitFor();
+  assert.equal(
+    (await page.evaluate(() => navigator.clipboard.readText())).replaceAll('\r\n', '\n'),
+    await snippet.innerText(),
+  );
+  await page.keyboard.press('Escape');
+  await page.locator('.codeDialog').waitFor({ state: 'detached' });
+  console.log('PASS: Generate Code, draft, six formats, highlighting, variable toggle, copy and Escape');
   await title('保存 Ctrl+S').click();
   await page.getByText('请求已保存').waitFor();
   await page.reload();

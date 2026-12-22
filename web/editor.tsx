@@ -1,3 +1,4 @@
+import { CodeDialog } from './code-dialog.tsx';
 import { copyText } from './browser.ts';
 import { JsonEditor } from './json.tsx';
 export type Attachment = { name: string; file: File };
@@ -7,6 +8,7 @@ import {
   IconTrash,
   IconCopy,
   IconArrowRight,
+  IconCode,
   IconDeviceFloppy,
   IconSquare,
   IconWorld,
@@ -140,6 +142,7 @@ export function Editor({
   error?: string;
   dirty: boolean;
 }) {
+  const [showCode, setShowCode] = useState(false);
   const [panel, pick] = useState('Params');
   const [view, setView] = useState('Response');
   const [raw, setRaw] = useState(false);
@@ -177,6 +180,9 @@ export function Editor({
             if (!busy) send();
           }}
         />
+        <button title="生成代码" aria-label="Generate Code" onClick={() => setShowCode(true)}>
+          <IconCode />
+        </button>
         <button title="保存 Ctrl+S" className={dirty ? 'accent' : ''} onClick={save}>
           <IconDeviceFloppy />
         </button>
@@ -184,6 +190,14 @@ export function Editor({
           {busy ? <IconSquare /> : <IconArrowRight />}
         </button>
       </div>
+      {showCode && (
+        <CodeDialog
+          value={value}
+          layers={layers}
+          attachments={!!files.length}
+          close={() => setShowCode(false)}
+        />
+      )}
       <div className="split">
         <section>
           <div className="bar nav">

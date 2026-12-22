@@ -17,7 +17,7 @@ export function layersFor(list: Item[], request: Item, environmentId: number | n
   }
   return [globals, ...layers];
 }
-export function resolver(layers: Data['vars'][]) {
+export function resolver(layers: Data['vars'][], onMissing?: (name: string) => string) {
   const vars = new Map<string, string>();
   for (const rows of layers)
     for (const row of rows) if (row.enabled && row.name.trim()) vars.set(row.name.trim(), row.value);
@@ -28,6 +28,7 @@ export function resolver(layers: Data['vars'][]) {
     return s.replace(/{{\s*([^{}]+?)\s*}}/g, (_, name: string) => {
       if (path.includes(name)) throw new Problem('变量循环引用：' + [...path, name].join(' → '));
       const raw = vars.get(name);
+      if (raw === undefined && onMissing) return onMissing(name);
       if (raw === undefined) throw new Problem('变量未定义：' + name);
       const result = cache.get(name) ?? expand(raw, [...path, name]);
       cache.set(name, result);
