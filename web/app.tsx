@@ -130,6 +130,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [result, receive] = useState<Record<number, { response?: Result; error?: string }>>({});
   const [busy, mark] = useState<Record<number, AbortController>>({});
   const [history, showHistory] = useState<HistoryEntry[] | null>(null);
+  const [selectedTest, selectTest] = useState<string>();
+  useEffect(() => {
+    selectTest(undefined);
+  }, [current]);
   const [exampleId, chooseExample] = useState<string>();
   const [exampleClosed, collapseExamples] = useState<number[]>([]);
   const [menu, setMenu] = useState<Menu>();
@@ -505,10 +509,15 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     )
       return;
     const filesJS = moduleFiles(items, parents[0].id);
-    const chain = [...parents, { ...active, data }].filter(hasScripts);
+    const example = active.data.examples?.find((x) => x.id === selectedTest && x.tests?.trim());
+    const chain = [...parents, { ...active, data }].filter(
+      (n) => hasScripts(n) || (n.kind === 'request' && !!example),
+    );
+
     if (chain.length) {
       const code = JSON.stringify([
         moduleVersions(filesJS),
+        example?.tests,
         chain.map((n) => [n.id, n.data.preRequest, n.data.postResponse, n.data.tests]),
       ]);
       if (trusted.current.get(current) !== code) {
@@ -517,6 +526,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             (filesJS.length ? '可加载本集合的 ' + filesJS.length + ' 个已保存 JS 文件，请先核对代码。' : '') +
               '脚本来源：' +
               chain.map((n) => n.name).join(' / ') +
+              (example ? ' / Example ' + example.name : '') +
               '。脚本可修改发送内容和目标地址，读取响应及运行时变量。请先检查 Script、Tests 和继承的脚本。信任并执行？',
           )
         )
@@ -537,6 +547,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         items,
         filesJS,
       );
+      run.example = example;
       await run.phase('preRequest');
       const files =
         run.data.mode === 'multipart' && !['GET', 'HEAD'].includes(run.data.method)
@@ -1072,6 +1083,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
               ) : active && data ? (
                 <Editor
                   examples={active.data.examples ?? []}
+                  selectTest={selectTest}
                   exampleId={exampleId}
                   chooseExample={chooseExample}
                   saveExamples={saveExamples}

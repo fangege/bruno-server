@@ -1,4 +1,7 @@
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { mountMcp } from './mcp-http.ts';
+import express from 'express';
+import { once } from 'node:events';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fileURLToPath } from 'node:url';
@@ -27,9 +30,18 @@ async function session(env, fn) {
 }
 export async function testMcp(parent, target, tree) {
   await session({}, async (call, tools) => {
-    assert.deepEqual(tools.sort(), ['bruno_get', 'bruno_history', 'bruno_list', 'bruno_list_workspaces']);
+    assert.deepEqual(tools.sort(), [
+      'bruno_get',
+      'bruno_get_test_report',
+      'bruno_history',
+      'bruno_list',
+      'bruno_list_examples',
+      'bruno_list_test_runs',
+      'bruno_list_workspaces',
+    ]);
     assert.ok((await call('bruno_list', { search: parent.name })).items.some((n) => n.id === parent.id));
   });
+  await testSuite(target);
   let request;
   await session({ BRUNO_MCP_WRITE: '1' }, async (call, tools) => {
     assert.ok(!tools.includes('bruno_run'));
@@ -335,5 +347,156 @@ export async function testWorkspaces(page, root, parent, target) {
     for (const w of await list())
       if ([name, name + '-edit', name + '-agent'].includes(w.name))
         await request(1, 'workspaces/' + w.id, 'DELETE', w);
+  }
+}
+
+async function testSuite(target) {
+  const root = 'http://127.0.0.1:3197';
+  let collection;
+  const write = { BRUNO_MCP_WRITE: '1' };
+  try {
+    await session(write, async (call) => {
+      collection = await call('bruno_create', { kind: 'collection', name: 'Suite-' + crypto.randomUUID() });
+    });
+    const access = { ...write, BRUNO_MCP_SCOPES: '1:' + collection.id + ':0', BRUNO_MCP_ORIGIN: target };
+    await session(access, async (call, tools) => {
+      assert.ok(tools.includes('bruno_run_collection'));
+      const folder = await call('bruno_create', { kind: 'folder', parent_id: collection.id, name: 'Tests' });
+      const req = await call('bruno_create', {
+        kind: 'request',
+        parent_id: folder.id,
+        name: 'Test body',
+        config: { url: target + '/changed', method: 'POST', mode: 'json', body: '{"id":1}' },
+      });
+      const file = await call('bruno_manage_js_file', {
+        action: 'create',
+        parent_id: folder.id,
+        name: 'common',
+        source: 'exports.value = 3',
+      });
+      const saved = await call('bruno_manage_js_file', {
+        action: 'update',
+        id: file.id,
+        version: file.version,
+        source: 'exports.value = 7',
+      });
+      assert.ok(!JSON.stringify(await call('bruno_get', { id: file.id })).includes('exports.value'));
+      const group = await call('bruno_manage_scripts', {
+        id: folder.id,
+        version: folder.version,
+        preRequest: "req.setHeader('Authorization', String(require('./common').value))",
+        tests: "test('inherited',()=>expect(res.getBody().auth).to.equal('7'))",
+      });
+      const scripted = await call('bruno_manage_scripts', {
+        id: req.id,
+        version: req.version,
+        postResponse: "bru.setVar('counter',(bru.getVar('counter')||0)+1)",
+      });
+      const key = { requestId: req.id };
+      const a = await call('bruno_create_example', {
+        ...key,
+        version: scripted.version,
+        example: { name: 'success', tests: "test('first',()=>expect(res.getBody().body.id).to.equal(1))" },
+      });
+      const b = await call('bruno_create_example', {
+        ...key,
+        version: a.version,
+        example: {
+          name: 'failure',
+          body: '{"id":2}',
+          tests:
+            "test('private-assertion',()=>expect(bru.getVar('counter')).to.equal(2));test('sensitive',()=>expect(res.getBody().body.id).to.equal('private-detail'))",
+        },
+      });
+      assert.equal((await call('bruno_list_examples', key)).examples.length, 2);
+      await call('bruno_delete_example', { ...key, version: a.version, exampleId: b.exampleId }, true);
+      const run = { ...key, version: b.version };
+      await call('bruno_run_request', { ...run, exampleId: a.exampleId, environmentId: 999 }, true);
+      const one = await call('bruno_run_request', { ...run, exampleId: a.exampleId });
+      assert.equal(one.passed, 1, JSON.stringify(one));
+      const all = await call('bruno_run_collection', {
+        collectionId: collection.id,
+        version: collection.version,
+      });
+      assert.equal(all.total, 2);
+      assert.equal(all.failed, 1, JSON.stringify(all));
+      assert.deepEqual(all.results[1].failedAssertions, [3]);
+      assert.deepEqual(all.results[1].failures, [
+        { nodeId: req.id, stage: 'tests', example: true, assertion: 2 },
+      ]);
+      const report = await call('bruno_get_test_report', { runId: all.runId });
+      assert.ok(!JSON.stringify(report).includes('private-'));
+      assert.ok((await call('bruno_list_test_runs')).some((r) => r.runId === all.runId));
+      assert.equal((await call('bruno_rerun_failed', { runId: all.runId })).total, 1);
+      await call('bruno_get_test_report', { workspaceId: 987654, runId: all.runId }, true);
+      const fixed = await call('bruno_update_example', {
+        ...run,
+        exampleId: b.exampleId,
+        example: { tests: "test('second',()=>expect(res.getBody().body.id).to.equal(2))" },
+      });
+      assert.equal(
+        (await call('bruno_run_folder', { folderId: folder.id, version: group.version })).passed,
+        2,
+      );
+      assert.equal((await call('bruno_run_examples', { ...key, version: fixed.version })).passed, 2);
+      await testRemoteScope(access, { ...key, version: fixed.version }, collection.id);
+      const deleted = await call('bruno_delete_example', {
+        ...key,
+        version: fixed.version,
+        exampleId: b.exampleId,
+      });
+      assert.ok(deleted.deleted);
+      const changed = await call('bruno_manage_scripts', {
+        id: req.id,
+        version: deleted.version,
+        preRequest: "req.setUrl('https://example.org/blocked')",
+      });
+      const blocked = await call('bruno_run_request', { ...key, version: changed.version });
+      assert.equal(blocked.results[0].error, 'origin_denied');
+      await call('bruno_manage_js_file', { action: 'delete', id: file.id, version: saved.version });
+      console.log(
+        'PASS: MCP scoped example CRUD, inherited scripts, CommonJS, runtime, suite reports, rerun, origin and redaction',
+      );
+    });
+  } finally {
+    if (collection)
+      await fetch(root + '/api/nodes/' + collection.id, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ version: collection.version }),
+      });
+  }
+}
+
+async function testRemoteScope(access, args, collectionId) {
+  const saved = process.env;
+  process.env = { ...saved, ...access, BRUNO_MCP_TOKEN: 'suite-test-only', BRUNO_MCP_WRITE: '0' };
+  const client = new Client({ name: 'remote-runner', version: '1' });
+  const app = express();
+  let listener;
+  try {
+    mountMcp(app, 3197, []);
+    listener = app.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL('http://127.0.0.1:' + listener.address().port + '/mcp'), {
+        requestInit: { headers: { Authorization: 'Bearer suite-test-only' } },
+      }),
+    );
+    const names = (await client.listTools()).tools.map((t) => t.name);
+    assert.ok(names.includes('bruno_run_examples') && !names.includes('bruno_manage_scripts'));
+    const res = await client.callTool({ name: 'bruno_run_examples', arguments: args });
+    assert.ok(!res.isError);
+    const report = JSON.parse(res.content[0].text);
+    assert.equal(report.collectionId, collectionId);
+    assert.equal(report.passed, 2);
+    process.env.BRUNO_MCP_SCOPES = '1:' + (collectionId + 1) + ':0';
+    const denied = await client.callTool({ name: 'bruno_run_examples', arguments: args });
+    assert.ok(denied.isError);
+    console.log('PASS: scoped remote HTTP MCP run and collection denial');
+  } finally {
+    process.env = saved;
+    await client.close();
+    listener?.close();
   }
 }

@@ -51,3 +51,12 @@ CREATE TABLE IF NOT EXISTS bruno_cookie_jars (
  INDEX cookie_expiry (expires_at),
  FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS bruno_test_runs (
+ id CHAR(36) NOT NULL PRIMARY KEY,
+ workspace_id INT UNSIGNED NOT NULL,
+ report JSON NOT NULL,
+ created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+ INDEX workspace_runs(workspace_id,created_at),
+ FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

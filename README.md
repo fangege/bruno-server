@@ -76,6 +76,8 @@ npm start
 
 ## 请求示例（Examples）
 
+示例可填写独立的 Tests。Web 单次发送时先选择已保存的示例，保持 Headers 和 Body 与示例一致。请求断言执行后再执行示例断言。Web 目录运行器执行基础请求，逐条执行所有示例请用 MCP 的 bruno_run_examples 或 bruno_run_collection。
+
 右键请求选择「新建 Example」，或在发送按钮旁选择「当前内容另存为示例」。可为同一请求保存多组示例，点击左侧请求下的 E 子项即可查看、修改、重命名或删除。示例包含名称、描述、Headers 及 Body，支持 JSON、文本、表单和 multipart 文本字段。文件附件、响应内容和认证设置不在示例内。
 
 - 选择 Examples 下拉框中的名称会替换当前请求的 Headers 和 Body，保留 URL、Params、Auth、变量和脚本。检查后点击发送。切换请求前可从下拉框恢复首次填充前的内容。
@@ -147,7 +149,7 @@ test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000)
 - `req` 提供 getUrl/setUrl、getMethod/setMethod、getHeader/getHeaders/setHeader/deleteHeader、getBody/setBody。修改只影响本次发送。读取的是编辑器配置，不含代理自动添加的 Cookie 和认证头。正文接口面向文本和 JSON。
 - `res` 在 Post Response 和 Tests 可用，提供 getBody、getHeader/getHeaders、getStatus、getStatusText、getResponseTime。各阶段使用独立 QuickJS 实例，通过 bru.setVar 传递 JSON 可序列化数据。
 - **Vars** 可查看变量名和清空运行时变量。变量按标签页、工作区、集合和环境隔离，随请求交给代理解析，不写共享环境。刷新页面或切换工作区会清空。运行时最多 200 项，序列化总长最多 128K 字符。测试和日志仅保留在当前页面，日志或失败信息中可能包含敏感数据。
-- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本和集合内的 CommonJS 模块，不支持异步请求。MCP 暂不执行带有自身或继承脚本的请求。
+- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本和集合内的 CommonJS 模块，不支持异步请求。MCP 的新版运行工具支持继承脚本、Example Tests 和公共模块，需要[测试集合授权](MCP.md#自动化测试)。
 
 ## 编辑与导入
 

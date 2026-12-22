@@ -76,9 +76,11 @@ example {
     await dialog.locator('.suggest').getByText('{{uid}}', { exact: true }).click();
     assert.equal(await header.inputValue(), '{{uid}}');
     await header.fill('invalid');
-    await dialog.locator('.cm-content').click();
+    await dialog.getByLabel('Request body', { exact: true }).click();
     await p.keyboard.press('Control+a');
     await p.keyboard.insertText('{"id":2}');
+    await dialog.getByLabel('Example Tests').click();
+    await p.keyboard.insertText("test('example test',()=>expect(res.getBody().body.id).to.equal(2))");
     await save('异常');
     const saved = await read();
     assert.equal(saved.data.examples.length, 2);
@@ -98,7 +100,13 @@ example {
       assert.equal(output.auth, auth);
       assert.equal(output.body.id, id);
     };
+    p.once('dialog', (d) => d.accept());
     await send('异常', 2, 'invalid');
+    await p.getByRole('button', { name: /测试结果/ }).click();
+    await p
+      .locator('.scriptReport')
+      .getByText(/example test/)
+      .waitFor();
     assert.equal(await picker.inputValue(), saved.data.examples[1].id);
     await picker.selectOption('restore');
     await send('正常', 1, 'alice');

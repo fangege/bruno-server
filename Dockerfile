@@ -12,6 +12,7 @@ WORKDIR /app
 COPY --from=base /app/node_modules ./node_modules
 COPY --from=builder /app/build ./build
 COPY package.json *.ts schema.sql ./
+COPY web/scripts.ts ./web/
 USER node
 ENV NODE_ENV=production PORT=3100
 EXPOSE 3100

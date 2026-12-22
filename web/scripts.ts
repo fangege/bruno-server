@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { methods, type Data, type Item } from '../model.ts';
 import type { Result } from './editor.tsx';
 
-const output = z.object({
+export const output = z.object({
   results: z
     .array(z.object({ name: z.string(), passed: z.boolean(), error: z.string().optional() }))
     .max(200),
@@ -79,11 +79,14 @@ async function run(input: unknown, signal: AbortSignal) {
 export class ScriptRun {
   data: Data;
   vars: Runtime;
+  failures: { nodeId: number; stage: Stage; example: boolean; assertion?: number }[] = [];
   report: Report = { results: [], logs: [], errors: [] };
   layers: Data['vars'][];
   environment: Data['vars'];
   signal: AbortSignal;
   chain: Item[];
+  executor: typeof run = run;
+  example?: { name: string; tests?: string };
   items: Item[];
   files: ReturnType<typeof moduleFiles>;
   constructor(
@@ -110,13 +113,23 @@ export class ScriptRun {
       if (this.signal.aborted) return;
       await this.execute(stage, n, response);
     }
+    if (stage === 'tests' && this.example?.tests?.trim() && !this.signal.aborted) {
+      const request = this.chain.find((n) => n.kind === 'request')!;
+      await this.execute(
+        stage,
+        { ...request, data: { ...request.data, tests: this.example.tests } },
+        response,
+        '[Example] ' + this.example.name,
+      );
+    }
   }
-  private async execute(stage: Stage, node: Item, response?: Result) {
-    const origin = sourceLabel(node) + ' · ' + stage;
+  private async execute(stage: Stage, node: Item, response?: Result, label?: string) {
+    const origin = (label ?? sourceLabel(node)) + ' · ' + stage;
+    const location = { stage, nodeId: node.id, example: !!label };
     const source = node.data[stage];
     const d = this.data;
     try {
-      const out = await run(
+      const out = await this.executor(
         {
           source,
           files: this.files,
@@ -154,6 +167,9 @@ export class ScriptRun {
       if (next.size > 200 || JSON.stringify([...next]).length > 131072)
         throw Error('运行时变量超过 200 项或 128K 字符');
       this.vars = next;
+      out.results.forEach((r, i) => {
+        if (!r.passed) this.failures.push({ ...location, assertion: i + 1 });
+      });
       this.report.results.push(...out.results.map((t) => ({ ...t, origin })));
       this.report.logs.push(...out.logs.map((line) => origin + ' · ' + line));
       if (stage === 'preRequest') {
@@ -165,6 +181,7 @@ export class ScriptRun {
         this.data = { ...d, ...changes, headers: rows, auth: overrideAuth ? 'none' : d.auth };
       }
     } catch (e) {
+      this.failures.push(location);
       const message = origin + ' · ' + (e as Error).message;
       if (stage === 'preRequest') throw Error(message + '（未发送）');
       this.report.errors.push(message);

@@ -77,7 +77,7 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 }
 ```
 
-更新时例如 `{"id":42,"version":1,"config":{"method":"HEAD"}}`。只传需要修改的字段。params、headers、form 数组分别整体替换，行结构是 name、value、enabled。遇到版本冲突需重新读取。创建失败或超时后先查重。没有删除工具。
+更新时例如 `{"id":42,"version":1,"config":{"method":"HEAD"}}`。只传需要修改的字段。params、headers、form 数组分别整体替换，行结构是 name、value、enabled。遇到版本冲突需重新读取。创建失败或超时后先查重。仅示例与 JS 模块提供专用删除操作。
 
 ## 批量创建和同步
 
@@ -99,6 +99,50 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 - `dryRun:true` 不写库，逐项返回 ref、action、id 和当前 version。新节点预览时没有真实 ID。确认预览后改用 `dryRun:false`。
 - `bruno_batch_create` 对同一父级、同一类型、同名的唯一条目返回 reuse，不更新内容。同名请求指定的方法不一致会报错。名称有歧义时先核对目录。
 - `bruno_sync` 预览返回 create、update 或 reuse。提交时给每个 update 项补上对应 id 和 version，防止覆盖并发编辑。重命名时从一开始就传 id 和 version。未提供的字段保留，params、headers、form 传入后整体替换，vars 按名称合并。不存在于清单中的记录保留。每批一个事务，失败整批回滚，超时先查再重试。
+
+## 自动化测试
+
+远程 HTTP 模式在节点 .env 中配置并重建容器。stdio 模式给 MCP 进程设置相同变量并先运行 npm run build。服务启动会创建 bruno_test_runs 表。示例 ID 只用于演示，请先用 bruno_list_workspaces 和 bruno_list 查实际 ID。
+
+```dotenv
+BRUNO_MCP_WRITE=1
+BRUNO_MCP_SCOPES=1:12:7
+BRUNO_MCP_ORIGIN=https://test.example.org
+BRUNO_MCP_READ_CODE=0
+```
+
+- SCOPES 按 **工作区 ID:集合 ID:环境 ID** 授权，英文逗号分隔。0 环境表示不选环境。没有通配符。只给可信测试集合授权，许可涵盖该集合未来新增的请求、脚本和示例。脚本可能修改请求和路径，解析后的目标必须匹配 ORIGIN（单个协议、域名和端口，不含路径）。私网还须配置 ALLOWED_ORIGINS。默认不开启执行。
+- SCOPES 仅限制执行，WRITE 仍是跨工作区的写权限，包括修改脚本和删除示例或 JS 文件。READ_CODE=1 会向有读取权限的客户端提供各工作区脚本和 JS 源码，请勿在源码中填写凭据。默认 bruno_get、bruno_list_examples 只给出代码是否存在及字段摘要。未配置令牌的远程 MCP 不能区分客户端，部署时请限制访问来源并配置 BRUNO_MCP_TOKEN。
+- 旧版 BRUNO_MCP_RUN 和 bruno_run、bruno_batch_run 保留。精确授权项只允许无脚本的基础请求，不授权示例、公共模块或父级脚本。新版工具执行前校验全批权限，发送时校验请求、父级、变量和模块版本。新旧客户端和服务应一起升级。
+
+|工具|参数和行为|
+|---|---|
+|bruno_list_examples|requestId，返回请求版本、示例 ID 和摘要|
+|bruno_create_example|requestId、version、example，默认复制保存的请求头和正文，可覆盖 name、description、headers、mode、body、form、tests|
+|bruno_update_example / bruno_delete_example|另传 exampleId，更新时 example 只传要改的字段。每次修改都返回新请求版本|
+|bruno_manage_scripts|id、version，选传 preRequest、postResponse、tests，空字符串清除。支持集合、文件夹、请求|
+|bruno_manage_js_file|action 为 create 时传 parent_id、name、source。update 和 delete 要传 id、version。更新可修改 source、name、parent_id|
+|bruno_run_request|requestId、version、environmentId，可传 exampleId|
+|bruno_run_examples|同上，不传 exampleId，按保存顺序运行所有示例|
+|bruno_run_folder / bruno_run_collection|folderId 或 collectionId、对应节点 version、environmentId。递归跳过忽略项。有示例按示例执行，无示例执行原请求。allExamples=false 只运行基础请求|
+|bruno_list_test_runs / bruno_get_test_report|最近 100 份摘要，或传 runId 读取单份报告|
+|bruno_rerun_failed|runId，重跑失败且版本未变的请求，不包含跳过项。使用原环境和全新运行时，依赖登录等前置结果时应重新运行完整流程|
+
+所有调用均传 workspaceId。先给请求新增示例，例如调用 bruno_create_example。
+
+```json
+{"workspaceId":1,"requestId":42,"version":3,"example":{"name":"缺少 UID","mode":"json","body":"{}","tests":"test('业务错误码', () => expect(res.getBody().code).to.equal(30560019))"}}
+```
+
+使用返回的新版本调用 bruno_run_examples，或用 bruno_run_collection 执行集合。
+
+```json
+{"workspaceId":1,"collectionId":12,"version":1,"environmentId":7,"stopOnFailure":false}
+```
+
+请求按树顺序串行执行，每次运行独立维护变量和 Cookie。同步 QuickJS 脚本支持继承和集合内 require。Example Tests 最后执行。存在断言时按断言判断，否则检查 HTTP 2xx。脚本异常会判失败。默认失败停止。调用为同步执行，大集合请延长客户端超时或分文件夹运行。超时后先查报告与历史，切勿盲目重发。
+
+报告在执行结束时写入 MySQL。包含状态码、耗时、成功数、失败数和跳过数。failedAssertions 是本条用例中的断言序号，failures 给出节点 ID、阶段、是否为 Example 和脚本内断言序号，均从 1 开始。为防止敏感值泄漏，不返回脚本日志、动态断言文本或原始响应。报告写入失败会返回 warning，已发送请求不会回滚。
 
 ## 可选发送
 

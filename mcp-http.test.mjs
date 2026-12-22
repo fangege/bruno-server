@@ -28,8 +28,11 @@ test('HTTP MCP token protects tool discovery; read-only exposes no writes', asyn
     );
     assert.deepEqual((await client.listTools()).tools.map((t) => t.name).sort(), [
       'bruno_get',
+      'bruno_get_test_report',
       'bruno_history',
       'bruno_list',
+      'bruno_list_examples',
+      'bruno_list_test_runs',
       'bruno_list_workspaces',
     ]);
   } finally {

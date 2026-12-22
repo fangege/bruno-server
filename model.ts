@@ -13,6 +13,7 @@ export const rows = z
   .max(500);
 const bodyMode = z.enum(['none', 'json', 'text', 'form', 'multipart']);
 export const example = z.object({
+  tests: z.string().max(65536).optional(),
   id: z.uuid(),
   name: z.string().trim().min(1).max(255),
   description: z.string().max(2000).default(''),

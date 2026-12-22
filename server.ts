@@ -1,3 +1,4 @@
+import { mountReports } from './test-reports.ts';
 import { mountWorkspaces, migrateWorkspaces } from './workspaces.ts';
 import { applyBatch, checkParent, BatchConflict } from './batch.ts';
 import { webAccess } from './access.ts';
@@ -73,6 +74,7 @@ app.post('/api/import', express.json({ limit: '12mb' }), async (req, res) => {
   res.json({ ok: true });
 });
 app.use(express.json({ limit: '1mb' }));
+mountReports(app, pool);
 app.use(express.static('build'));
 async function nodes(workspaceId: number) {
   const [rows] = await pool.query<(RowDataPacket & Item)[]>(
@@ -276,7 +278,7 @@ app.delete('/api/nodes/:id', async (req, res) => {
   if (!result.affectedRows) return res.status(409).json({ error: '数据已变化，请刷新页面' });
   res.json({ ok: true });
 });
-app.post('/api/send', async (req, res) => {
+app.post(['/api/send', '/api/test-send'], async (req, res) => {
   const base = z.object({ requestId: id, environmentId: id.nullable() });
   const v = z
     .union([
@@ -287,6 +289,9 @@ app.post('/api/send', async (req, res) => {
       }),
       base.extend({
         data,
+        expectedOrigin: z.string().optional(),
+        expectedGlobalsVersion: id.optional(),
+        expectedEnvironmentVersion: id.optional(),
         expectedVersion: id.optional(),
         expectedModules: z.array(z.object({ id, version: id, path: z.string() })).optional(),
         expectedParents: z.array(z.object({ id, version: id })).optional(),
@@ -323,11 +328,19 @@ app.post('/api/send', async (req, res) => {
         .status(409)
         .json({ error: '集合或文件夹已更新，请核对继承脚本后重试', parentConflict: true });
   }
-  const layers = layersFor(list, request, v.environmentId, (await globals(res.locals.workspaceId)).vars);
+  const globalData = await globals(res.locals.workspaceId);
+  if (
+    !('storedVersion' in v) &&
+    ((v.expectedGlobalsVersion && globalData.version !== v.expectedGlobalsVersion) ||
+      (v.expectedEnvironmentVersion &&
+        list.find((n) => n.id === v.environmentId)?.version !== v.expectedEnvironmentVersion))
+  )
+    return res.status(409).json({ error: '变量或环境已更新' });
+  const layers = layersFor(list, request, v.environmentId, globalData.vars);
   const stored = 'storedVersion' in v;
   if (stored && request.version !== v.storedVersion) return res.status(409).json({ error: '请求版本已变化' });
   if (stored && (hasScripts(request) || parents.some(hasScripts)))
-    throw new Problem('含脚本的请求目前仅支持 Web 执行');
+    throw new Problem('旧版发送工具不执行脚本，请配置 BRUNO_MCP_SCOPES 并使用 bruno_run_request');
   const config = prepare(
     stored ? request.data : { ...v.data, vars: mergeSecrets(v.data.vars, request.data.vars) },
     layers,
@@ -338,7 +351,9 @@ app.post('/api/send', async (req, res) => {
     const cookie = await jar.header(config.url.href);
     if (cookie) config.headers.cookie = cookie;
   }
-  if (stored && config.url.origin !== v.expectedOrigin) throw new Problem('目标来源不匹配');
+  if (req.path === '/api/test-send' && !v.expectedOrigin) throw new Problem('需要目标来源');
+  if (v.expectedOrigin !== undefined && config.url.origin !== v.expectedOrigin)
+    return res.status(403).json({ error: '目标来源不匹配' });
   const controller = new AbortController();
   res.on('close', () => controller.abort());
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30000)]);

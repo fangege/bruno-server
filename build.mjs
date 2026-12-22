@@ -22,6 +22,15 @@ await build({
   outfile: 'build/script-worker.js',
   define: { GUEST: JSON.stringify(guest.outputFiles[0].text) },
 });
+await build({
+  entryPoints: ['web/node-worker.ts'],
+  bundle: true,
+  platform: 'node',
+  packages: 'external',
+  format: 'esm',
+  outfile: 'build/node-worker.mjs',
+  define: { GUEST: JSON.stringify(guest.outputFiles[0].text) },
+});
 await copyFile(
   new URL(import.meta.resolve('@jitl/quickjs-wasmfile-release-sync/wasm')),
   'build/quickjs.wasm',

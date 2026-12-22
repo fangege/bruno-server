@@ -259,12 +259,14 @@ export function GroupConfig({
 }
 import type { Example } from '../model.ts';
 type ExampleProps = {
+  selectTest: (id?: string) => void;
   examples: Example[];
   exampleId?: string;
   chooseExample: (id?: string) => void;
   saveExamples: (entries: Example[]) => Promise<void>;
 };
 export function Editor({
+  selectTest,
   examples,
   exampleId,
   chooseExample,
@@ -306,12 +308,25 @@ export function Editor({
   function fill(example: Example) {
     if (files.length && !confirm('填充示例将移除当前附件，确定继续？')) return;
     setUndo(undo ?? { headers: value.headers, body: value.body, mode: value.mode, form: value.form });
-    setFilled(examples.some((x) => x === example) ? example.id : '');
+    const selected = examples.find((x) => x === example);
+    selectTest(selected?.id);
+    setFilled(selected?.id ?? '');
     if (files.length) setFiles([]);
     patch(sampleFields(example));
     pick(example.mode === 'none' ? 'Headers' : 'Body');
     chooseExample();
   }
+  const applied = examples.find(
+    (x) =>
+      x.id === filled &&
+      x.headers === value.headers &&
+      x.body === value.body &&
+      x.mode === value.mode &&
+      ((x.mode !== 'form' && x.mode !== 'multipart') || x.form === value.form),
+  );
+  useEffect(() => {
+    selectTest(applied?.id);
+  }, [applied?.id]);
   const report = response?.report;
   const failed = (report?.results.filter((t) => !t.passed).length ?? 0) + (report?.errors.length ?? 0);
   const [showCode, setShowCode] = useState(false);
@@ -365,22 +380,14 @@ export function Editor({
           className="examplesPicker"
           aria-label="Examples"
           title="选择示例填入 Headers 和 Body"
-          value={
-            examples.find(
-              (x) =>
-                x.id === filled &&
-                x.headers === value.headers &&
-                x.body === value.body &&
-                x.mode === value.mode &&
-                ((x.mode !== 'form' && x.mode !== 'multipart') || x.form === value.form),
-            )?.id ?? ''
-          }
+          value={applied?.id ?? ''}
           onChange={(e) => {
             const key = e.target.value;
             if (key === 'restore' && undo) {
               patch(undo);
               setUndo(undefined);
               setFilled('');
+              selectTest();
               return;
             }
             const selected = examples.find((v) => v.id === key);
@@ -902,6 +909,16 @@ function ExampleDialog({
         ) : entry.mode !== 'none' ? (
           <Pairs rows={entry.form} onChange={(form) => patch({ form })} />
         ) : null}
+        <div className="bar">
+          <strong>Tests · Example</strong>
+          <small>在请求断言之后执行</small>
+        </div>
+        <JsonEditor
+          script="Example Tests"
+          dark={dark}
+          text={entry.tests ?? ''}
+          change={(tests) => patch({ tests })}
+        />
       </div>
       <p className={error ? 'bad' : 'muted'}>
         {error || '示例单独保存，工作区内可见。敏感值请使用变量。文件附件不会保存。'}
