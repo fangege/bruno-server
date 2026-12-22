@@ -14,7 +14,7 @@ type Mode = '工作区' | '新建工作区' | '重命名工作区' | '删除工�
 type Props = {
   id: number;
   activate: (id: number) => void;
-  canLeave: () => boolean;
+  canLeave: () => Promise<boolean>;
   api: <T>(path: string, method?: string, body?: unknown) => Promise<T>;
 };
 export function WorkspacePicker({ id, activate, canLeave, api }: Props) {
@@ -48,8 +48,8 @@ export function WorkspacePicker({ id, activate, canLeave, api }: Props) {
     setName(next === '重命名工作区' ? current!.name : '');
     setError('');
   }
-  function switchTo(next: number) {
-    if (next !== id && !canLeave()) return;
+  async function switchTo(next: number) {
+    if (next !== id && !(await canLeave())) return;
     dialog.current?.close();
     activate(next);
   }
@@ -57,7 +57,7 @@ export function WorkspacePicker({ id, activate, canLeave, api }: Props) {
     if (pending) return;
     const creating = mode === '新建工作区';
     const removing = mode === '删除工作区';
-    if ((removing || creating) && !canLeave()) return;
+    if ((removing || creating) && !(await canLeave())) return;
     setPending(true);
     try {
       const saved = await api<Space>(

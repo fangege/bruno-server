@@ -1,3 +1,4 @@
+import { testDrafts } from './draft-test.mjs';
 import { empty } from './model.ts';
 import { testMcp, testRemoteMcp, testWorkspaces } from './mcp-test.mjs';
 import { chromium } from 'playwright-core';
@@ -383,6 +384,7 @@ try {
   await button('导入为新集合').click();
   await title(importedName).waitFor();
   console.log('PASS: folding, reordering, file bytes, cookies, secret masking and send, cURL and Postman');
+  await testDrafts(browser, root, rootNode, target);
   await testReplicas(dup.id);
   await testMcp(rootNode, target, tree);
   await testRemoteMcp(rootNode, root);

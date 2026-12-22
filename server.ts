@@ -176,9 +176,10 @@ app.put('/api/nodes/:id', async (req, res) => {
   const nodeId = id.parse(Number(req.params.id));
   const v = save.extend({ version: id, parent_id: id.nullable().optional() }).parse(req.body);
   const list = await nodes(res.locals.workspaceId);
+  const item = list.find((n) => n.id === nodeId);
+  if (!item || item.version !== v.version)
+    return res.status(409).json({ error: '请求已更新或删除，请刷新后重试' });
   if (v.parent_id !== undefined) {
-    const item = list.find((n) => n.id === nodeId);
-    if (!item) throw new Problem('记录已删除');
     if (item.parent_id !== v.parent_id) {
       if (item.kind !== 'request') throw new Problem('仅支持移动请求');
       checkParent({ ...item, parent_id: v.parent_id }, list);
@@ -220,6 +221,7 @@ app.post('/api/send', async (req, res) => {
       }),
       base.extend({
         data,
+        expectedVersion: id.optional(),
         session: z.uuid().optional(),
         files: z
           .array(z.object({ name: z.string().min(1), filename: z.string().min(1), bytes: z.string() }))
@@ -230,6 +232,8 @@ app.post('/api/send', async (req, res) => {
     .parse(req.body);
   const list = await nodes(res.locals.workspaceId);
   const request = list.find((n) => n.id === v.requestId && n.kind === 'request');
+  if ('expectedVersion' in v && v.expectedVersion !== undefined && request?.version !== v.expectedVersion)
+    return res.status(409).json({ error: '请求已更新或删除，尚未发送' });
   if (!request) throw new Problem('找不到请求');
   const layers = layersFor(list, request, v.environmentId, (await globals(res.locals.workspaceId)).vars);
   const stored = 'storedVersion' in v;

@@ -893,3 +893,63 @@ select.box {
     font-size: 12px;
   }
 }
+
+.draftBanner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 16px;
+  flex-wrap: wrap;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg));
+  border-bottom: var(--border);
+  font-size: 12px;
+}
+.draftBanner button,
+.draftList b,
+footer button {
+  color: var(--accent);
+}
+.draftPanel {
+  width: min(780px, 94vw);
+}
+.draftCompare {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 10px;
+}
+.draftCompare > div {
+  padding: 12px;
+  border: var(--border);
+  border-radius: 6px;
+  min-width: 0;
+}
+.draftCompare p {
+  margin: 6px 0;
+}
+.draftCompare pre {
+  max-height: 38vh;
+}
+.draftCompare summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.draftPanel .controls,
+.draftList button {
+  flex-wrap: wrap;
+}
+.draftList {
+  max-height: 60vh;
+  overflow: auto;
+  margin-top: 14px;
+}
+.draftList button {
+  width: 100%;
+  padding: 12px;
+  border-bottom: var(--border);
+  justify-content: flex-start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.draftList small {
+  color: var(--muted);
+}

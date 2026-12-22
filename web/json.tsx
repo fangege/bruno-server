@@ -39,6 +39,7 @@ export function JsonEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
+  const syncing = useRef(false);
   const current = useRef(change);
   current.current = change;
   const scopes = useContext(Layers);
@@ -104,7 +105,7 @@ export function JsonEditor({
               }),
             ],
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) current.current?.(update.state.doc.toString());
+          if (update.docChanged && !syncing.current) current.current?.(update.state.doc.toString());
         }),
       ],
     });
@@ -116,8 +117,14 @@ export function JsonEditor({
   }, [dark, readonly, plain]);
   useEffect(() => {
     const view = editor.current;
-    if (view && view.state.doc.toString() !== text)
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+    if (view && view.state.doc.toString() !== text) {
+      syncing.current = true;
+      try {
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } });
+      } finally {
+        syncing.current = false;
+      }
+    }
   }, [text]);
   return (
     <div className="jsonEditor">

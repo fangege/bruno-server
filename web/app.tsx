@@ -1,3 +1,5 @@
+import { useDrafts, type Draft } from './drafts.ts';
+import { DraftPanel } from './draft-panel.tsx';
 import { WorkspacePicker } from './workspaces.tsx';
 import { useEffect, useState, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -30,6 +32,7 @@ import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
 import './style.css';
 
+class Conflict extends Error {}
 function workspaceApi(workspaceId: number) {
   return async function api<T>(
     path: string,
@@ -44,6 +47,7 @@ function workspaceApi(workspaceId: number) {
       signal,
     });
     const v = await r.json();
+    if (r.status === 409) throw new Conflict(v.error);
     if (!r.ok) throw Error(v.error || '操作失败');
     return v;
   };
@@ -55,7 +59,13 @@ const labels = {
   request: '请求',
   environment: '环境',
 };
-type Modal = { copy?: Data; kind: Item['kind'] | 'global'; parent_id: number | null; item?: Item };
+type Modal = {
+  recoverId?: number;
+  copy?: Data;
+  kind: Item['kind'] | 'global';
+  parent_id: number | null;
+  item?: Item;
+};
 function App() {
   const [workspaceId, setId] = useState(Number(sessionStorage.workspaceId || localStorage.workspaceId) || 1);
   function activate(id: number) {
@@ -101,7 +111,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [items, setItems] = useState<Item[]>([]);
   const [current, select] = useState(Number(localStorage['lastRequest' + suffix]) || 0);
   const [tabs, setTabs] = useState<number[]>([]);
-  const [drafts, write] = useState<Record<number, Data>>({});
+  const local = useDrafts(workspaceId);
+  const { drafts } = local;
+  const [panel, showPanel] = useState<number | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [closed, fold] = useState<number[]>([]);
   const [result, receive] = useState<Record<number, { response?: Result; error?: string }>>({});
   const [busy, mark] = useState<Record<number, AbortController>>({});
@@ -128,7 +141,46 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const environments = items.filter((n) => n.kind === 'environment' && n.parent_id === collection?.id);
   const env = environments.find((e) => e.id === envs[collection?.id || 0]);
   const group = (!active && find(focus)) || collection;
-  const data = active && (drafts[current] || active.data);
+  const draft = drafts[current];
+  const conflict = active && draft && draft.baseVersion !== active.version;
+  const data = active && (draft?.data || active.data);
+  const missing = Object.values(drafts).filter((d) => !find(d.id));
+  const draftCount = Object.keys(drafts).length;
+  async function latest() {
+    const list = await api<Item[]>('tree');
+    setItems(list);
+    setRefreshFailed(false);
+    setTabs((t) => t.filter((id) => list.some((n) => n.id === id)));
+    return list;
+  }
+  async function reconcile(id: number) {
+    try {
+      const list = await latest();
+      if (drafts[id]) showPanel(id);
+      else notify(list.some((n) => n.id === id) ? '请求已更新，请核对后重试' : '原请求已删除');
+    } catch (e) {
+      message(e);
+    }
+  }
+  async function discard(d: Draft) {
+    if (!confirm('放弃「' + d.name + '」的本地草稿？此操作无法撤销。')) return;
+    try {
+      await latest();
+      if (!local.discard(d)) return notify('草稿已更改，请重新确认');
+      showPanel(null);
+      notify('已放弃本地草稿');
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  }
+  function recover(d: Draft) {
+    const parent = find(d.parentId) ?? items.find((n) => n.kind === 'collection');
+    if (!parent) return alert('请先创建一个集合，再从本地草稿另存。');
+    showPanel(null);
+    edit({ kind: 'request', parent_id: parent.id, copy: d.data, recoverId: find(d.id) ? undefined : d.id });
+    rename(d.name.slice(0, 250) + ' 副本');
+    setVars(d.data.vars.filter((r) => !r.stored));
+  }
   function message(e: unknown) {
     notify(e instanceof Error ? e.message : String(e));
   }
@@ -147,17 +199,18 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         list.find((n) => n.id === current && n.kind === 'request') || list.find((n) => n.kind === 'request');
       select(first?.id || 0);
       setTabs(first ? [first.id] : []);
-      write({});
+      setRefreshFailed(false);
       showHistory(null);
     } catch (e) {
+      setRefreshFailed(true);
       message(e);
     } finally {
       load(false);
     }
   }
   useEffect(() => {
-    refresh();
-  }, []);
+    if (local.ready) refresh();
+  }, [local.ready]);
   useEffect(() => {
     if (!loading) localStorage['lastRequest' + suffix] = current;
   }, [current, loading]);
@@ -167,7 +220,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     select(id);
   }
   function close(id: number) {
-    if (drafts[id] && !confirm('放弃未保存的修改？')) return;
+    if (attachments[id]?.length && !confirm('关闭会移除附件，是否继续？')) return;
+    local.flush();
     setAttachments((all) => {
       const next = { ...all };
       delete next[id];
@@ -176,11 +230,6 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     const rest = tabs.filter((i) => i !== id);
     setTabs(rest);
     if (id === current) select(rest.at(-1) || 0);
-    write((d) => {
-      const v = { ...d };
-      delete v[id];
-      return v;
-    });
   }
   function choose(root: number, id: number) {
     const next = { ...envs, [root]: id };
@@ -192,7 +241,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     return parent ? pathFor(parent) + ' / ' + n.name : n.name;
   }
   function duplicate(n: Item) {
-    const source = drafts[n.id] || n.data;
+    const source = drafts[n.id]?.data || n.data;
     edit({ kind: 'request', parent_id: n.parent_id, copy: source });
     rename(n.name.slice(0, 250) + ' 副本');
     setVars(source.vars.filter((r) => !r.stored));
@@ -223,6 +272,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       if (item) {
         const v = await api<Partial<Item>>('nodes/' + item.id, 'PUT', { ...body, version: item.version });
         setItems((list) => list.map((n) => (n.id === item.id ? { ...n, ...v } : n)));
+        const previous = drafts[item.id];
+        if (previous && previous.baseVersion === item.version && v.version)
+          local.update(item.id, { ...previous, name, parentId: parent_id, baseVersion: v.version }, true);
         if (parent_id !== item.parent_id) {
           fold([]);
           search('');
@@ -234,6 +286,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         search('');
         showHistory(null);
         if (kind === 'request') open(v.id);
+        if (modal.recoverId) local.update(modal.recoverId);
         if (kind === 'collection' || kind === 'folder') {
           select(0);
           focusGroup(v.id);
@@ -265,11 +318,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       setItems((list) => list.filter((v) => !ids.has(v.id)));
       setTabs(tabs.filter((id) => !ids.has(id)));
       if (ids.has(current)) select(0);
-      write((d) => {
-        const v = { ...d };
-        ids.forEach((id) => delete v[id]);
-        return v;
-      });
+      if ([...ids].some((id) => drafts[id])) showPanel(0);
       edit(null);
     } catch (e) {
       alert((e as Error).message);
@@ -279,25 +328,35 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   }
   async function save() {
     if (!active || !data || pending) return;
+    if (conflict) return showPanel(current);
+    if (!draft) return notify('没有未保存的修改');
     setPending(true);
     try {
       const updated = await api<Partial<Item>>('nodes/' + current, 'PUT', { ...active, data });
       setItems((list) => list.map((n) => (n.id === current ? { ...n, ...updated } : n)));
-      write((d) => {
-        const next = { ...d };
-        if (next[current] === data) delete next[current];
-        return next;
-      });
+      local.saved({ ...active, ...updated }, data);
       notify('请求已保存');
     } catch (e) {
-      message(e);
+      if (e instanceof Conflict) await reconcile(current);
+      else message(e);
     } finally {
       setPending(false);
     }
   }
   async function send() {
     if (busy[current]) return busy[current].abort();
-    if (!data?.url.trim()) return notify('请填写请求地址');
+    if (!active || !data?.url.trim()) return notify('请填写请求地址');
+    if (
+      conflict &&
+      !confirm(
+        '草稿基于 v' +
+          draft.baseVersion +
+          '，服务端已是 v' +
+          active.version +
+          '。仅发送本地草稿，不覆盖服务端，是否继续？',
+      )
+    )
+      return;
     const controller = new AbortController();
     mark((m) => ({ ...m, [current]: controller }));
     try {
@@ -319,7 +378,14 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       const response = await api<Result>(
         'send',
         'POST',
-        { requestId: current, data, session, files, environmentId: env?.id ?? null },
+        {
+          requestId: current,
+          expectedVersion: active.version,
+          data,
+          session,
+          files,
+          environmentId: env?.id ?? null,
+        },
         controller.signal,
       );
       receive((m) => ({ ...m, [current]: { response } }));
@@ -329,6 +395,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           .then((rows) => showHistory((prev) => (prev ? rows : null)))
           .catch(message);
     } catch (e) {
+      if (e instanceof Conflict) {
+        await reconcile(current);
+        return;
+      }
       receive((m) => ({
         ...m,
         [current]: { error: controller.signal.aborted ? '已取消' : (e as Error).message },
@@ -354,7 +424,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       }
     }
     function unload(e: BeforeUnloadEvent) {
-      if (Object.keys(drafts).length) e.preventDefault();
+      if (Object.values(attachments).some((a) => a.length)) e.preventDefault();
     }
     window.addEventListener('keydown', keys);
     window.addEventListener('beforeunload', unload);
@@ -408,13 +478,14 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 }}
               >
                 {req ? (
-                  <Method item={{ type: 'http-request', request: drafts[n.id] || n.data }} />
+                  <Method item={{ type: 'http-request', request: drafts[n.id]?.data || n.data }} />
                 ) : expanded ? (
                   <IconChevronDown />
                 ) : (
                   <IconChevronRight />
                 )}
                 <span>{n.name}</span>
+                {drafts[n.id] && <small className="accent">●</small>}
               </button>
               <div className="actions">
                 {!req && (
@@ -470,15 +541,17 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
             api={api}
             id={workspaceId}
             activate={activate}
-            canLeave={() => {
+            canLeave={async () => {
               if (pending || Object.keys(busy).length) {
                 notify('请先完成保存或停止正在发送的请求');
                 return false;
               }
-              return (
-                !(Object.keys(drafts).length || Object.values(attachments).some((a) => a.length)) ||
-                confirm('切换工作区将丢弃未保存的修改和附件，是否继续？')
-              );
+              if (
+                Object.values(attachments).some((a) => a.length) &&
+                !confirm('切换工作区将清除本地附件，是否继续？')
+              )
+                return false;
+              return local.canLeave();
             }}
           />
           <i />
@@ -523,13 +596,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 <IconCube />
                 {history ? 'History' : 'Collections'}
                 <i />
-                <button
-                  title="刷新"
-                  onClick={() => {
-                    if (!Object.keys(drafts).length || confirm('刷新将放弃未保存的修改，是否继续？'))
-                      refresh();
-                  }}
-                >
+                <button title="刷新" disabled={!local.ready || pending} onClick={refresh}>
                   <IconRefresh />
                 </button>
                 <button
@@ -627,7 +694,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   n && (
                     <div key={id} className={'bar tab ' + (id === current ? 'chosen' : '')}>
                       <button onClick={() => open(id)}>
-                        <Method item={{ type: 'http-request', request: drafts[id] || n.data }} />
+                        <Method item={{ type: 'http-request', request: drafts[id]?.data || n.data }} />
                         <span>{n.name}</span>
                         {drafts[id] && <small className="accent">●</small>}
                       </button>
@@ -645,6 +712,40 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 <IconPlus />
               </button>
             </div>
+            {local.error && <div className="draftBanner bad">草稿未能持久化 · {local.error}</div>}
+            {refreshFailed && (
+              <div className="draftBanner bad">
+                请求加载失败，请检查服务连接或加密密钥。<button onClick={refresh}>重试</button>
+              </div>
+            )}
+            {!loading && !refreshFailed && missing.length > 0 && (
+              <div className="draftBanner">
+                有 {missing.length} 份草稿的原请求已删除。
+                <button onClick={() => showPanel(missing[0].id)}>找回草稿</button>
+              </div>
+            )}
+            {active && draft && (
+              <div className="draftBanner">
+                <span>
+                  {conflict
+                    ? '版本冲突 · 本地 v' + draft.baseVersion + ' / 服务端 v' + active.version
+                    : local.error
+                      ? '草稿仅在内存中'
+                      : local.saving
+                        ? '正在保存本地草稿…'
+                        : '本地草稿 · 未同步到服务器'}
+                </span>
+                <i />
+                {conflict && (
+                  <button disabled={pending} onClick={() => showPanel(current)}>
+                    处理冲突
+                  </button>
+                )}
+                <button disabled={pending} onClick={() => discard(draft)}>
+                  放弃修改
+                </button>
+              </div>
+            )}
             {active && data ? (
               <Editor
                 key={current}
@@ -653,7 +754,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 setFiles={(files) => setAttachments((all) => ({ ...all, [current]: files }))}
                 layers={layersFor(items, active, env?.id ?? null, globals.vars)}
                 value={data}
-                change={(d) => write((old) => ({ ...old, [current]: d }))}
+                change={(d) => local.change(active, d)}
                 save={save}
                 send={send}
                 busy={!!busy[current]}
@@ -690,8 +791,45 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         </main>
         <footer className="bar">
           <IconDatabase /> MySQL <i />
-          {Object.keys(drafts).length > 0 && '有未保存的修改'}　Bruno Web
+          {draftCount > 0 && (
+            <button disabled={pending || loading || refreshFailed} onClick={() => showPanel(0)}>
+              本地草稿 ({draftCount})
+            </button>
+          )}
+          　Bruno Web
         </footer>
+        {panel !== null && (
+          <DraftPanel
+            id={panel}
+            drafts={drafts}
+            items={items}
+            close={() => showPanel(null)}
+            choose={showPanel}
+            open={(id) => {
+              showPanel(null);
+              open(id);
+            }}
+            discard={discard}
+            copy={recover}
+            keep={(d, n) => {
+              local.update(
+                d.id,
+                {
+                  ...d,
+                  name: n.name,
+                  parentId: n.parent_id,
+                  baseData: n.data,
+                  baseVersion: n.version,
+                  updatedAt: Date.now(),
+                },
+                true,
+              );
+              showPanel(null);
+              open(n.id);
+              notify('已保留本地版本，确认后请手动保存');
+            }}
+          />
+        )}
         {notice && <div role="status">{notice}</div>}
         {tool && (
           <Tools
