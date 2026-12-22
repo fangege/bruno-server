@@ -1,9 +1,9 @@
 import { CodeDialog } from './code-dialog.tsx';
-import { copyText } from './browser.ts';
+import { newSession, copyText } from './browser.ts';
 import { JsonEditor } from './json.tsx';
 export type Attachment = { name: string; file: File };
 import { Field, Layers } from './variables.tsx';
-import { useState, useRef } from 'react';
+import { useEffect, useState, useRef } from 'react';
 import {
   IconTrash,
   IconCopy,
@@ -257,7 +257,18 @@ export function GroupConfig({
     </>
   );
 }
+import type { Example } from '../model.ts';
+type ExampleProps = {
+  examples: Example[];
+  exampleId?: string;
+  chooseExample: (id?: string) => void;
+  saveExamples: (entries: Example[]) => Promise<void>;
+};
 export function Editor({
+  examples,
+  exampleId,
+  chooseExample,
+  saveExamples,
   parents,
   runtime,
   clearRuntime,
@@ -289,7 +300,18 @@ export function Editor({
   response?: Result;
   error?: string;
   dirty: boolean;
-}) {
+} & ExampleProps) {
+  const [filled, setFilled] = useState('');
+  const [undo, setUndo] = useState<ReturnType<typeof sampleFields>>();
+  function fill(example: Example) {
+    if (files.length && !confirm('填充示例将移除当前附件，确定继续？')) return;
+    setUndo(undo ?? { headers: value.headers, body: value.body, mode: value.mode, form: value.form });
+    setFilled(examples.some((x) => x === example) ? example.id : '');
+    if (files.length) setFiles([]);
+    patch(sampleFields(example));
+    pick(example.mode === 'none' ? 'Headers' : 'Body');
+    chooseExample();
+  }
   const report = response?.report;
   const failed = (report?.results.filter((t) => !t.passed).length ?? 0) + (report?.errors.length ?? 0);
   const [showCode, setShowCode] = useState(false);
@@ -339,6 +361,62 @@ export function Editor({
             <IconDeviceFloppy />
           </button>
         </div>
+        <select
+          className="examplesPicker"
+          aria-label="Examples"
+          title="选择示例填入 Headers 和 Body"
+          value={
+            examples.find(
+              (x) =>
+                x.id === filled &&
+                x.headers === value.headers &&
+                x.body === value.body &&
+                x.mode === value.mode &&
+                ((x.mode !== 'form' && x.mode !== 'multipart') || x.form === value.form),
+            )?.id ?? ''
+          }
+          onChange={(e) => {
+            const key = e.target.value;
+            if (key === 'restore' && undo) {
+              patch(undo);
+              setUndo(undefined);
+              setFilled('');
+              return;
+            }
+            const selected = examples.find((v) => v.id === key);
+            if (selected) fill(selected);
+            else if (key) chooseExample(key);
+          }}
+        >
+          <option value="" disabled>
+            Examples{examples.length ? ' (' + examples.length + ')' : ''}
+          </option>
+          {examples.length > 0 && (
+            <optgroup label="填入 Headers 和 Body">
+              {examples.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {undo && <option value="restore">恢复填充前内容</option>}
+          <option value="new">＋ 当前内容另存为示例</option>
+          {examples.length > 0 && <option value="manage">管理示例…</option>}
+        </select>
+        {exampleId && (
+          <ExampleDialog
+            key={exampleId}
+            entries={examples}
+            initial={exampleId}
+            dark={dark}
+            current={value}
+            close={() => chooseExample()}
+            choose={chooseExample}
+            save={saveExamples}
+            fill={fill}
+          />
+        )}
         <button
           type="button"
           className={busy ? 'sendRequest cancelRequest' : 'sendRequest'}
@@ -660,5 +738,193 @@ export function Editor({
         </section>
       </div>
     </Layers.Provider>
+  );
+}
+
+function sampleFields(v: Data | Example) {
+  return {
+    headers: v.headers,
+    mode: v.mode,
+    body: v.mode === 'json' || v.mode === 'text' ? v.body : '',
+    form: v.mode === 'form' || v.mode === 'multipart' ? v.form : [],
+  };
+}
+function ExampleDialog({
+  entries,
+  initial,
+  current,
+  dark,
+  close,
+  choose,
+  save,
+  fill,
+}: {
+  entries: Example[];
+  initial: string;
+  current: Data;
+  dark: boolean;
+  close: () => void;
+  choose: (id: string) => void;
+  save: ExampleProps['saveExamples'];
+  fill: (x: Example) => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const existing = initial === 'manage' ? entries[0] : entries.find((x) => x.id === initial);
+  const [original] = useState<Example>(
+    () => existing ?? { id: newSession(), name: '', description: '', ...sampleFields(current) },
+  );
+  const [entry, set] = useState(original);
+  const [pending, wait] = useState(false);
+  const [error, showError] = useState('');
+  const changed = entry !== original;
+  const patch = (v: Partial<Example>) => set((old) => ({ ...old, ...v }));
+  useEffect(() => {
+    dialog.current?.showModal();
+    if (!existing) dialog.current?.querySelector('input')?.focus();
+  }, []);
+  function leave() {
+    return !pending && (!changed || confirm('放弃尚未保存的示例修改？'));
+  }
+  async function submit(remove = false) {
+    if (pending) return;
+    const next = { ...entry, ...sampleFields(entry), name: entry.name.trim() };
+    if (remove) {
+      if (!confirm('确认删除示例「' + original.name + '」？')) return;
+    } else {
+      if (!next.name) return showError('请填写示例名称');
+      if (entries.some((x) => x.id !== entry.id && x.name === next.name))
+        return showError('该请求已有同名示例');
+    }
+    wait(true);
+    try {
+      await save(
+        remove
+          ? entries.filter((x) => x.id !== entry.id)
+          : existing
+            ? entries.map((x) => (x.id === entry.id ? next : x))
+            : [...entries, next],
+      );
+      close();
+    } catch (e) {
+      showError((e as Error).message);
+      wait(false);
+    }
+  }
+  return (
+    <dialog
+      className="exampleDialog"
+      aria-label="请求示例"
+      ref={dialog}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (leave()) close();
+      }}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+          e.preventDefault();
+          submit();
+        }
+      }}
+    >
+      <div className="bar">
+        <h3>{existing ? '编辑 Example' : '新建 Example'}</h3>
+        <i />
+        {entries.length > 0 && (
+          <select
+            aria-label="切换示例"
+            value={existing?.id ?? 'new'}
+            onChange={(e) => {
+              if (leave()) choose(e.target.value);
+            }}
+          >
+            {entries.map((x) => (
+              <option value={x.id} key={x.id}>
+                {x.name}
+              </option>
+            ))}
+            <option value="new">＋ 新建示例</option>
+          </select>
+        )}
+        <button
+          onClick={() => {
+            if (leave()) close();
+          }}
+        >
+          关闭
+        </button>
+      </div>
+      <div className="exampleContent">
+        <input
+          className="box"
+          placeholder="示例名称"
+          maxLength={255}
+          value={entry.name}
+          onChange={(e) => patch({ name: e.target.value })}
+        />
+        <input
+          className="box"
+          placeholder="描述（可选）"
+          maxLength={2000}
+          value={entry.description}
+          onChange={(e) => patch({ description: e.target.value })}
+        />
+        <div className="bar">
+          <strong>Headers</strong>
+          <i />
+          <button onClick={() => patch(sampleFields(current))}>从当前请求填入</button>
+        </div>
+        <Pairs rows={entry.headers} onChange={(headers) => patch({ headers })} />
+        <div className="bar">
+          <strong>Body</strong>
+          <i />
+          {entry.mode === 'json' && (
+            <button onClick={() => patch({ body: pretty(entry.body) })}>Format</button>
+          )}
+          <select
+            aria-label="示例 Body 格式"
+            value={entry.mode}
+            onChange={(e) => patch({ mode: e.target.value as Data['mode'] })}
+          >
+            <option value="none">No Body</option>
+            <option value="json">JSON</option>
+            <option value="text">Text</option>
+            <option value="form">x-www-form-urlencoded</option>
+            <option value="multipart">Multipart Form</option>
+          </select>
+        </div>
+        {entry.mode === 'json' || entry.mode === 'text' ? (
+          <JsonEditor
+            text={entry.body}
+            dark={dark}
+            plain={entry.mode === 'text'}
+            change={(body) => patch({ body })}
+          />
+        ) : entry.mode !== 'none' ? (
+          <Pairs rows={entry.form} onChange={(form) => patch({ form })} />
+        ) : null}
+      </div>
+      <p className={error ? 'bad' : 'muted'}>
+        {error || '示例单独保存，工作区内可见。敏感值请使用变量。文件附件不会保存。'}
+      </p>
+      <div className="bar">
+        {existing && (
+          <button className="bad" disabled={pending} onClick={() => submit(true)}>
+            删除示例
+          </button>
+        )}
+        <i />
+        <button
+          disabled={pending}
+          onClick={() => {
+            if (!changed || confirm('仅填入当前请求，示例修改不会保存。继续？')) fill(entry);
+          }}
+        >
+          填入请求
+        </button>
+        <button className="primary" disabled={pending} onClick={() => submit()}>
+          保存示例
+        </button>
+      </div>
+    </dialog>
   );
 }

@@ -11,7 +11,24 @@ export const rows = z
     }),
   )
   .max(500);
+const bodyMode = z.enum(['none', 'json', 'text', 'form', 'multipart']);
+export const example = z.object({
+  id: z.uuid(),
+  name: z.string().trim().min(1).max(255),
+  description: z.string().max(2000).default(''),
+  headers: rows,
+  mode: bodyMode,
+  body: z.string(),
+  form: rows.default([]),
+});
+export type Example = z.infer<typeof example>;
+export const examples = z.array(example).superRefine((values, ctx) => {
+  for (const key of ['id', 'name'] as const)
+    if (new Set(values.map((v) => v[key])).size !== values.length)
+      ctx.addIssue({ code: 'custom', message: '示例名称和 ID 不可重复' });
+});
 export const data = z.object({
+  examples: examples.optional(),
   method: z.enum(methods),
   url: z.string(),
   params: rows,
@@ -22,7 +39,7 @@ export const data = z.object({
   preRequest: z.string().max(65536).default(''),
   postResponse: z.string().max(65536).default(''),
   tests: z.string().max(65536).default(''),
-  mode: z.enum(['none', 'json', 'text', 'form', 'multipart']),
+  mode: bodyMode,
   token: z.string(),
   form: rows.default([]),
   auth: z.enum(['none', 'bearer', 'basic', 'key']).default('bearer'),

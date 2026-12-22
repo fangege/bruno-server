@@ -157,7 +157,7 @@ export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
               </button>
             ))}
           </div>,
-          document.querySelector('.app')!,
+          ref.current?.closest('dialog') ?? document.querySelector('.app')!,
         )}
     </>
   );

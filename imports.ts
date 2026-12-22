@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import type { Pool, ResultSetHeader } from 'mysql2/promise';
 import { z } from 'zod';
@@ -71,6 +72,35 @@ function request(name: string, r: any) {
     d.keyValue = a.value ?? '';
     d.keyLocation = a.in === 'query' ? 'query' : 'header';
   }
+  if (Array.isArray(r.examples)) {
+    const names = new Set<string>();
+    d.examples = r.examples
+      .filter((e: any) => e?.request)
+      .map((e: any, i: number) => {
+        const base =
+          String(e.name ?? '')
+            .trim()
+            .slice(0, 240) || 'Example ' + (i + 1);
+        let name = base,
+          count = 1;
+        while (names.has(name)) name = base + ' (' + ++count + ')';
+        names.add(name);
+        const { headers, mode, body, form } = request(name, {
+          url: d.url,
+          headers: e.request.headers ?? e.request.header,
+          body: e.request.body,
+        }).data;
+        return {
+          id: randomUUID(),
+          name,
+          description: String(e.description ?? '').slice(0, 2000),
+          headers,
+          mode,
+          body,
+          form,
+        };
+      });
+  }
   return n;
 }
 function fromJson(src: any) {
@@ -82,7 +112,12 @@ function fromJson(src: any) {
       const nested = item.item ?? item.items;
       if (item.request && item.type !== 'folder')
         parent.children.push(
-          request(item.name, typeof item.request === 'string' ? { url: item.request } : item.request),
+          request(
+            item.name,
+            typeof item.request === 'string'
+              ? { url: item.request }
+              : { ...item.request, examples: item.examples ?? item.request.examples },
+          ),
         );
       else if (Array.isArray(nested)) {
         const folder = group(item.name);

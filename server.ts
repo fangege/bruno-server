@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { saveModule } from './js-files.ts';
 import { moduleFiles, moduleVersions } from './variables.ts';
 import { layersFor, parentsFor, hasScripts } from './variables.ts';
-import { rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
+import { examples, rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
 import { execute, prepare } from './execute.ts';
 
 import { databaseConfig } from './database.ts';
@@ -217,6 +217,17 @@ app.post('/api/nodes', async (req, res) => {
   );
   res.status(201).json({ ...v, data: safeData(v.data), id: result.insertId, version: 1 });
 });
+// Example changes must not save unrelated request drafts or round-trip masked secrets.
+app.put('/api/nodes/:id/examples', async (req, res) => {
+  const nodeId = id.parse(Number(req.params.id));
+  const { version, values } = z.object({ version: id, values: examples }).parse(req.body);
+  const [result] = await pool.execute<ResultSetHeader>(
+    "UPDATE bruno_nodes SET data=JSON_SET(data,'$.examples',JSON_EXTRACT(?, '$')),version=version+1 WHERE workspace_id=? AND id=? AND kind='request' AND version=?",
+    [JSON.stringify(values), res.locals.workspaceId, nodeId, version],
+  );
+  if (!result.affectedRows) return res.status(409).json({ error: '请求或示例已变化，请刷新后重试' });
+  res.json({ version: version + 1, examples: values });
+});
 app.put('/api/nodes/:id', async (req, res) => {
   const nodeId = id.parse(Number(req.params.id));
   const v = save.extend({ version: id, parent_id: id.nullable().optional() }).parse(req.body);
@@ -224,6 +235,7 @@ app.put('/api/nodes/:id', async (req, res) => {
   const item = list.find((n) => n.id === nodeId);
   if (!item || item.version !== v.version)
     return res.status(409).json({ error: '请求已更新或删除，请刷新后重试' });
+  if (item.kind === 'request') v.data.examples = item.data.examples;
   if (item.kind === 'js')
     return res.json(
       await saveModule(

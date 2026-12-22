@@ -27,7 +27,7 @@ import {
 import dark, { palette as night } from './vendor/bruno/dark.js';
 import light, { palette as day } from './vendor/bruno/light.js';
 import Method from './vendor/bruno/RequestMethod/index.js';
-import { empty, type Item, type Data, type HistoryEntry } from '../model.ts';
+import { type Example, empty, type Item, type Data, type HistoryEntry } from '../model.ts';
 import { ModulePaths, JsonEditor } from './json.tsx';
 import { moduleFiles, moduleVersions, layersFor, parentsFor, hasScripts } from '../variables.ts';
 import { Tools, session } from './dialogs.tsx';
@@ -130,6 +130,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [result, receive] = useState<Record<number, { response?: Result; error?: string }>>({});
   const [busy, mark] = useState<Record<number, AbortController>>({});
   const [history, showHistory] = useState<HistoryEntry[] | null>(null);
+  const [exampleId, chooseExample] = useState<string>();
+  const [exampleClosed, collapseExamples] = useState<number[]>([]);
   const [menu, setMenu] = useState<Menu>();
   const [clipboard, setClipboard] = useState<Item>();
   const [groupView, setGroupView] = useState<{ root: Item; info: boolean }>();
@@ -285,9 +287,39 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     setVars(source.vars.filter((r) => !r.stored));
     if (source.vars.some((r) => r.stored)) notify('副本不会复制已加密的请求变量，请重新填写');
   }
+  async function saveExamples(values: Example[]) {
+    if (!active || active.kind !== 'request' || pending || conflict)
+      throw Error('请先处理请求版本冲突或等待保存完成');
+    const result = await api<{ version: number; examples: Example[] }>(
+      'nodes/' + active.id + '/examples',
+      'PUT',
+      { values, version: active.version },
+    );
+    const next = { ...active, version: result.version, data: { ...active.data, examples: result.examples } };
+    setItems((old) => old.map((n) => (n.id === active.id ? next : n)));
+    if (draft)
+      local.update(
+        active.id,
+        {
+          ...draft,
+          baseVersion: next.version,
+          baseData: next.data,
+          data: { ...draft.data, examples: next.data.examples },
+        },
+        true,
+      );
+    collapseExamples((old) => old.filter((id) => id !== active.id));
+    notify('示例已更新');
+  }
   async function command(node: Item, cmd: Command) {
     setMenu(undefined);
     if (pending) return;
+    if (cmd === 'example' || cmd === 'examples') {
+      open(node.id);
+      chooseExample(cmd === 'example' ? 'new' : 'manage');
+      return;
+    }
+    if (cmd === 'duplicate') return duplicate(node);
     if (cmd === 'js' || cmd === 'request' || cmd === 'folder' || cmd === 'environment')
       return start(cmd, node.id);
     if (cmd === 'settings' || cmd === 'script')
@@ -443,7 +475,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     if (!draft) return notify('没有未保存的修改');
     setPending(true);
     try {
-      const updated = await api<Partial<Item>>('nodes/' + current, 'PUT', { ...active, data });
+      const updated = await api<Partial<Item>>('nodes/' + current, 'PUT', {
+        ...active,
+        data: { ...data, examples: undefined },
+      });
       setItems((list) => list.map((n) => (n.id === current ? { ...n, ...updated } : n)));
       local.saved({ ...active, ...updated }, data);
       notify(active.kind === 'js' ? 'JS 文件已保存' : '请求已保存');
@@ -606,6 +641,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     return items
       .filter((n) => n.parent_id === parent && n.kind !== 'environment')
       .map((n) => {
+        const examples = n.kind === 'request' ? (n.data.examples ?? []) : [];
+        const unfolded = !exampleClosed.includes(n.id);
         const req = n.kind === 'request' || n.kind === 'js',
           expanded = !!filter || !closed.includes(n.id);
         if (filter && req && !n.name.toLowerCase().includes(filter.toLowerCase())) return null;
@@ -613,7 +650,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           <div key={n.id}>
             <div
               onContextMenu={(e) => {
-                if (!req) {
+                if (n.kind !== 'js') {
                   e.preventDefault();
                   setMenu({ node: n, x: e.clientX, y: e.clientY });
                 }
@@ -640,6 +677,20 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
               className={'row bar ' + (over === n.id ? 'over ' : '') + (current === n.id ? 'selected' : '')}
               style={{ paddingLeft: 10 + depth * 15 }}
             >
+              {examples.length > 0 && (
+                <button
+                  className="exampleToggle"
+                  aria-expanded={unfolded}
+                  title={unfolded ? '收起示例' : '展开示例'}
+                  onClick={() =>
+                    collapseExamples(
+                      unfolded ? [...exampleClosed, n.id] : exampleClosed.filter((id) => id !== n.id),
+                    )
+                  }
+                >
+                  {unfolded ? <IconChevronDown /> : <IconChevronRight />}
+                </button>
+              )}
               <button
                 className="node"
                 onKeyDown={(e) => {
@@ -681,6 +732,11 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 {drafts[n.id] && <small className="accent">●</small>}
               </button>
               <div className="actions">
+                {n.kind === 'request' && (
+                  <button title="新建 Example" onClick={() => command(n, 'example')}>
+                    <IconPlus />
+                  </button>
+                )}
                 {!req && (
                   <>
                     <button title="编辑脚本" onClick={() => start(n.kind, parent, n, true)}>
@@ -712,6 +768,22 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 </button>
               </div>
             </div>
+            {unfolded &&
+              examples.map((x) => (
+                <div key={x.id} className="bar row exampleRow" style={{ paddingLeft: 36 + depth * 15 }}>
+                  <button
+                    className="node"
+                    title={x.name}
+                    onClick={() => {
+                      open(n.id);
+                      chooseExample(x.id);
+                    }}
+                  >
+                    <small>E</small>
+                    <span>{x.name}</span>
+                  </button>
+                </div>
+              ))}
             {!req && expanded && tree(n.id, depth + 1)}
           </div>
         );
@@ -999,6 +1071,10 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                 </div>
               ) : active && data ? (
                 <Editor
+                  examples={active.data.examples ?? []}
+                  exampleId={exampleId}
+                  chooseExample={chooseExample}
+                  saveExamples={saveExamples}
                   parents={parents}
                   key={current}
                   runtime={runtimeDisplay}

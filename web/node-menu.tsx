@@ -23,6 +23,9 @@ import { session } from './dialogs.tsx';
 
 export type Menu = { node: Item; x: number; y: number };
 export type Command =
+  | 'example'
+  | 'examples'
+  | 'duplicate'
   | 'request'
   | 'folder'
   | 'js'
@@ -106,30 +109,42 @@ export function NodeMenu({
         }
         if (e.key === 'Tab') close();
         const key = shortcuts[e.key.toLowerCase()];
-        if ((e.ctrlKey || e.metaKey) && key) {
+        if (n.kind !== 'request' && (e.ctrlKey || e.metaKey) && key) {
           e.preventDefault();
           e.stopPropagation();
           action(n, key);
         }
       }}
     >
-      {cmd('request', '新建请求', IconFilePlus)}
-      {cmd('folder', '新建文件夹', IconFolderPlus)}
-      {cmd('js', '新建 JS 文件', IconCode)}
-      {n.kind === 'collection' && cmd('environment', '新建环境', IconDatabase)}
-      {cmd('script', '编辑脚本', IconCode)}
-      {cmd('run', '运行', IconPlayerPlay)}
-      <hr />
-      {cmd('clone', '克隆', IconFiles)}
-      {cmd('copy', '复制', IconCopy)}
-      {clipboard &&
-        cmd('paste', clipboard.kind === 'collection' ? '粘贴到工作区' : '粘贴到此处', IconClipboard)}
-      {cmd('rename', '重命名', IconPencil)}
-      {cmd('ignore', n.data.ignored ? '取消忽略' : '忽略', IconEyeOff)}
-      <hr />
-      {cmd('info', '信息', IconInfoCircle)}
-      {cmd('settings', '设置', IconSettings)}
-      {cmd('delete', '删除', IconTrash)}
+      {n.kind === 'request' ? (
+        <>
+          {cmd('example', '新建 Example', IconFilePlus)}
+          {cmd('examples', '管理 Examples', IconFiles)}
+          <hr />
+          {cmd('duplicate', '复制请求', IconCopy)}
+          {cmd('settings', '编辑或删除', IconSettings)}
+        </>
+      ) : (
+        <>
+          {cmd('request', '新建请求', IconFilePlus)}
+          {cmd('folder', '新建文件夹', IconFolderPlus)}
+          {cmd('js', '新建 JS 文件', IconCode)}
+          {n.kind === 'collection' && cmd('environment', '新建环境', IconDatabase)}
+          {cmd('script', '编辑脚本', IconCode)}
+          {cmd('run', '运行', IconPlayerPlay)}
+          <hr />
+          {cmd('clone', '克隆', IconFiles)}
+          {cmd('copy', '复制', IconCopy)}
+          {clipboard &&
+            cmd('paste', clipboard.kind === 'collection' ? '粘贴到工作区' : '粘贴到此处', IconClipboard)}
+          {cmd('rename', '重命名', IconPencil)}
+          {cmd('ignore', n.data.ignored ? '取消忽略' : '忽略', IconEyeOff)}
+          <hr />
+          {cmd('info', '信息', IconInfoCircle)}
+          {cmd('settings', '设置', IconSettings)}
+          {cmd('delete', '删除', IconTrash)}
+        </>
+      )}
     </div>
   );
 }

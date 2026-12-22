@@ -174,6 +174,7 @@ export class ScriptRun {
     // Runtime values override request variables only on the transient send payload.
     return {
       ...this.data,
+      examples: undefined,
       vars: [...this.data.vars.filter((v) => !this.vars.has(v.name.trim())), ...runtimeRows(this.vars)],
     };
   }

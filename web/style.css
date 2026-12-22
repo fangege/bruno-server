@@ -1101,3 +1101,63 @@ dialog.groupRun {
 .moduleEditor .jsonEditor {
   min-height: 180px;
 }
+
+.examplesPicker,
+.exampleDialog select {
+  border: var(--border);
+  max-width: min(22vw, 200px);
+  border-radius: 6px;
+  padding: 6px;
+  font-size: 12px;
+}
+.exampleToggle {
+  padding: 0 2px;
+}
+.exampleRow small {
+  border: 1px solid var(--muted);
+  color: var(--muted);
+  border-radius: 3px;
+  line-height: 14px;
+  width: 14px;
+  flex-shrink: 0;
+}
+.exampleRow span {
+  font-size: 12px;
+}
+dialog.exampleDialog {
+  width: min(850px, 94vw);
+}
+.exampleDialog[open] {
+  display: flex;
+  flex-direction: column;
+  max-height: 91dvh;
+  gap: 12px;
+}
+.exampleDialog p {
+  margin: 0;
+}
+.exampleContent {
+  min-height: 0;
+  overflow: auto;
+  padding: 2px 5px;
+}
+.exampleContent > .box,
+.exampleContent > .bar,
+.exampleContent > .pairs {
+  margin-bottom: 12px;
+}
+.exampleContent .jsonEditor {
+  height: clamp(190px, 35dvh, 440px);
+}
+@media (max-width: 680px) {
+  .requestBar {
+    flex-wrap: wrap;
+  }
+  .requestBar .address {
+    flex-basis: 100%;
+  }
+  .examplesPicker {
+    max-width: none;
+    flex: 1;
+  }
+}
