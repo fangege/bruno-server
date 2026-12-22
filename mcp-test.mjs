@@ -74,6 +74,22 @@ export async function testMcp(parent, target, tree) {
     const response = await call('bruno_run', args);
     assert.equal(response.status, 200);
     assert.deepEqual(Object.keys(response).sort(), ['duration', 'size', 'status']);
+    const first = { ...args, expectedCode: 0, expectedStatus: 200, maxMs: 30000 };
+    const second = { ...args, expectedCode: 1 };
+    const before = (await call('bruno_history', { requestId: request.id })).length;
+    await call('bruno_batch_run', { cases: [first, { ...args, version: 99 }] }, true);
+    assert.equal((await call('bruno_history', { requestId: request.id })).length, before);
+    const suite = await call('bruno_batch_run', { cases: [first, second, first] });
+    assert.deepEqual([suite.total, suite.passed, suite.failed, suite.skipped], [3, 1, 1, 1]);
+    assert.equal(suite.results[1].checks.code, false);
+    const all = await call('bruno_batch_run', {
+      cases: [{ ...args, expectedStatus: 404 }, first],
+      stopOnFailure: false,
+    });
+    assert.equal(all.results.length, 2);
+    assert.equal(all.results[0].checks.status, false);
+    assert.equal(all.results[1].passed, true);
+    console.log('PASS: batch run permissions, status, time, JSON code and stop-on-failure');
     assert.equal((await call('bruno_history', { requestId: request.id }))[0].status, 200);
   });
   console.log(
@@ -94,6 +110,63 @@ export async function testRemoteMcp(parent, root) {
       assert.ok(!r.isError, name);
       return JSON.parse(r.content[0].text);
     }
+    const items = [
+      { kind: 'folder', parent_id: parent.id, name: 'Bulk', ref: 'folder' },
+      {
+        kind: 'request',
+        name: 'Read',
+        ref: 'read',
+        parentRef: 'folder',
+        config: {
+          method: 'GET',
+          url: '{{baseUrl}}/read',
+          headers: [{ name: 'X-Sample', enabled: true, value: 'hello' }],
+        },
+      },
+      {
+        kind: 'request',
+        name: 'Save',
+        ref: 'save',
+        parentRef: 'folder',
+        config: { method: 'POST', url: '{{baseUrl}}/save' },
+      },
+      {
+        kind: 'environment',
+        name: 'Test Batch',
+        ref: 'env',
+        parent_id: parent.id,
+        vars: [{ name: 'baseUrl', value: 'https://example.org', enabled: true }],
+      },
+    ];
+    const preview = await invoke(a, 'bruno_batch_create', { items, dryRun: true });
+    assert.ok(preview.results.every((r) => r.id === null && r.action === 'create'));
+    const created = await invoke(a, 'bruno_batch_create', { items });
+    assert.ok(created.results.every((r) => r.id > 0 && r.action === 'create'));
+    const again = await invoke(b, 'bruno_batch_create', { items });
+    assert.ok(again.results.every((r) => r.action === 'reuse'));
+    const read = created.results[1];
+    const patch = {
+      ref: 'read',
+      kind: 'request',
+      name: 'Read',
+      parent_id: created.results[0].id,
+      config: { url: '{{baseUrl}}/v2/read' },
+    };
+    const plan = await invoke(b, 'bruno_sync', { items: [patch], dryRun: true });
+    assert.deepEqual(plan.results[0], { ref: 'read', id: read.id, version: 1, action: 'update' });
+    const rejected = async (changes) => {
+      const r = await a.callTool({ name: 'bruno_sync', arguments: { items: changes } });
+      assert.ok(r.isError);
+    };
+    await rejected([patch]);
+    const changes = [{ ...patch, id: read.id, version: read.version }];
+    const synced = await invoke(a, 'bruno_sync', { items: changes });
+    assert.equal(synced.results[0].version, 2);
+    assert.equal((await invoke(b, 'bruno_get', { id: read.id })).headers[0].name, 'X-Sample');
+    assert.equal((await invoke(a, 'bruno_sync', { items: [patch] })).results[0].action, 'reuse');
+    await rejected([{ ref: 'bad', kind: 'folder', name: 'Rollback', parent_id: parent.id }, ...changes]);
+    assert.equal((await invoke(a, 'bruno_list', { parent_id: parent.id, search: 'Rollback' })).total, 0);
+    console.log('PASS: batch nested creation, deduplication, dry run, merge, stale version rollback');
     const item = await invoke(a, 'bruno_create', {
       kind: 'request',
       name: 'Remote test',

@@ -30,6 +30,7 @@ const mock = http
     res.setHeader('Set-Cookie', 'bruno_smoke=test; Path=/; HttpOnly');
     res.end(
       JSON.stringify({
+        ...(req.url === '/changed' ? { code: 0 } : {}),
         path: req.url,
         method: req.method,
         auth: req.headers.authorization,

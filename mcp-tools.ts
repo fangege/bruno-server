@@ -1,7 +1,8 @@
+import { config, batchInput, testCase } from './batch-schema.ts';
 import { webAuth } from './access.ts';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { data, empty, id, save, rows, type Item, type HistoryEntry } from './model.ts';
+import { empty, id, save, rows, type Item, type HistoryEntry } from './model.ts';
 
 export function createBrunoMcp(port: number) {
   const writable = process.env.BRUNO_MCP_WRITE === '1';
@@ -19,7 +20,7 @@ export function createBrunoMcp(port: number) {
   const server = new McpServer({ name: 'bruno-web', version: '1.0.0' });
   class ToolError extends Error {}
   async function api<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
-    const timeout = AbortSignal.timeout(path === 'send' ? 35000 : 10000);
+    const timeout = AbortSignal.timeout(path === 'send' || path === 'batch' ? 35000 : 10000);
     const response = await fetch('http://127.0.0.1:' + port + '/api/' + path, {
       method,
       headers: {
@@ -30,6 +31,10 @@ export function createBrunoMcp(port: number) {
       redirect: 'error',
       signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     });
+    if (!response.ok && path === 'batch' && [400, 409].includes(response.status)) {
+      const payload = await response.json();
+      throw new ToolError(payload.error);
+    }
     if (!response.ok)
       throw new ToolError(
         response.status === 409
@@ -152,24 +157,21 @@ export function createBrunoMcp(port: number) {
       ),
   );
   if (writable) {
-    const reference = z
-      .string()
-      .regex(/^{{[^{}]+}}$/)
-      .describe('仅允许变量引用，如 {{token}}');
-    const config = data
-      .pick({ method: true, url: true, params: true, headers: true, mode: true, body: true })
-      .partial()
-      .extend({
-        form: rows.optional(),
-        auth: data.shape.auth.unwrap().optional(),
-        keyLocation: data.shape.keyLocation.unwrap().optional(),
-        keyName: z.string().optional(),
-        username: z.string().optional(),
-        token: reference.optional(),
-        password: reference.optional(),
-        keyValue: reference.optional(),
-      })
-      .strict();
+    for (const sync of [false, true]) {
+      server.registerTool(
+        sync ? 'bruno_sync' : 'bruno_batch_create',
+        {
+          description:
+            (sync
+              ? '批量同步，先 dryRun 预览。更新现有节点需要 id 和 version，未提供的字段保留，数组整体替换，vars 按名合并。'
+              : '批量新建，同层同类型同名复用，不覆盖。') +
+            '每批 1–100 项，ref 为批内唯一标识，parentRef 引用前面节点或用 parent_id 指定已有父节点。集合省略父级。新请求须提供 config.url。任一失败整批回滚。禁止写入真实凭据。',
+          annotations: { readOnlyHint: false, destructiveHint: sync, openWorldHint: false },
+          inputSchema: batchInput,
+        },
+        async (input, { signal }) => result(() => api('batch', 'POST', { ...input, sync }, signal)),
+      );
+    }
     const description =
       '配置只用于请求。数组整体替换，每行格式 {name,value,enabled}。不要写入真实密钥，请用 {{变量名}}。';
     server.registerTool(
@@ -240,6 +242,81 @@ export function createBrunoMcp(port: number) {
     );
   }
   if (runs.size) {
+    server.registerTool(
+      'bruno_batch_run',
+      {
+        description:
+          '按顺序执行 1–20 个已授权请求。默认期望 HTTP 2xx，可指定 expectedStatus、响应 JSON 顶层 expectedCode 与 maxMs。返回逐项判定，不返回正文，不重试。可能影响外部系统。',
+        annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+        inputSchema: { cases: z.array(testCase).min(1).max(20), stopOnFailure: z.boolean().default(true) },
+      },
+      async ({ cases, stopOnFailure }, { signal }) =>
+        result(async () => {
+          const list = await tree();
+          for (const t of cases) {
+            if (!runs.has([t.requestId, t.version, t.environmentId].join(':')))
+              throw new ToolError('有未授权的请求版本或环境，未执行本批次');
+            const req = find(list, t.requestId, t.version);
+            if (req.kind !== 'request') throw new ToolError('请选择请求');
+            let parent = req;
+            while (parent.parent_id) parent = find(list, parent.parent_id);
+            if (t.environmentId) {
+              const env = find(list, t.environmentId);
+              if (env.kind !== 'environment' || env.parent_id !== parent.id)
+                throw new ToolError('环境与请求不属于同一集合');
+            }
+          }
+          const results = [];
+          for (const t of cases) {
+            if (signal.aborted) break;
+            const { requestId, version, environmentId, expectedCode, expectedStatus, maxMs } = t;
+            try {
+              const { status, duration, size, codeMatched } = await api<{
+                status: number;
+                duration: number;
+                size: number;
+                codeMatched?: boolean;
+              }>(
+                'send',
+                'POST',
+                {
+                  requestId,
+                  environmentId: environmentId || null,
+                  storedVersion: version,
+                  expectedOrigin: origin,
+                  expectedCode,
+                },
+                signal,
+              );
+              const checks = {
+                status:
+                  expectedStatus === undefined ? status >= 200 && status < 300 : status === expectedStatus,
+                code: expectedCode === undefined ? undefined : codeMatched === true,
+                duration: maxMs === undefined ? undefined : duration <= maxMs,
+              };
+              const passed = !Object.values(checks).includes(false);
+              results.push({ requestId, status, duration, size, checks, passed });
+              if (!passed && stopOnFailure) break;
+            } catch (e) {
+              results.push({
+                requestId,
+                passed: false,
+                error: e instanceof ToolError ? e.message : '请求未完成，执行结果未知',
+              });
+              if (stopOnFailure || signal.aborted) break;
+            }
+          }
+          const passed = results.filter((r) => r.passed).length;
+          return {
+            total: cases.length,
+            passed,
+            failed: results.length - passed,
+            skipped: cases.length - results.length,
+            results,
+          };
+        }),
+    );
+
     server.registerTool(
       'bruno_run',
       {

@@ -39,6 +39,10 @@ jobs:
           curl -fsS -H "Authorization: Bearer $BRUNO_MCP_TOKEN" -H 'Content-Type: application/json' \
             -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bruno_list","arguments":{}}}' \
             "$url/mcp" | jq -e '.result.content[0].text | fromjson | .total == 0'
+          curl -fsS -H "Authorization: Bearer $BRUNO_MCP_TOKEN" -H 'Content-Type: application/json' \
+            -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"bruno_batch_create","arguments":{"items":[{"ref":"root","kind":"collection","name":"CI"},{"ref":"req","parentRef":"root","kind":"request","name":"Ping","config":{"method":"GET","url":"https://example.org/ping"}}]}}}' \
+            "$url/mcp" | jq -e '.result.content[0].text | fromjson | [.results[].action] == ["create","create"]'
+          curl -fsS -u "bruno:$BRUNO_WEB_PASSWORD" "$url/api/tree" | jq -e 'length == 2'
           docker compose exec -T bruno sh -c 'test ! -e .env.local && test ! -e .bruno-key && test "$(id -u)" != 0'
       - if: failure()
         run: docker compose logs bruno --tail 50

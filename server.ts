@@ -1,3 +1,4 @@
+import { applyBatch, checkParent, BatchConflict } from './batch.ts';
 import { webAccess } from './access.ts';
 import { mountMcp } from './mcp-http.ts';
 import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
@@ -132,19 +133,7 @@ app.get('/api/history', async (_, res) => {
   const [rows] = await pool.query('SELECT * FROM bruno_history ORDER BY id DESC LIMIT 100');
   res.json(rows);
 });
-function checkParent(v: z.infer<typeof create>, list: Item[]) {
-  let parent = list.find((n) => n.id === v.parent_id);
-  if (
-    v.kind === 'collection'
-      ? v.parent_id !== null
-      : !parent || !(parent.kind === 'collection' || (parent.kind === 'folder' && v.kind !== 'environment'))
-  )
-    throw new Problem('请选择有效的上级集合或文件夹');
-  for (let depth = 1; parent; depth++) {
-    if (depth >= 13) throw new Problem('目录层级过深');
-    parent = list.find((n) => n.id === parent!.parent_id);
-  }
-}
+app.post('/api/batch', async (req, res) => res.json(await applyBatch(pool, req.body)));
 app.post('/api/nodes', async (req, res) => {
   const v = create.parse(req.body);
   checkParent(v, await nodes());
@@ -194,7 +183,11 @@ app.post('/api/send', async (req, res) => {
   const base = z.object({ requestId: id, environmentId: id.nullable() });
   const v = z
     .union([
-      base.extend({ storedVersion: id, expectedOrigin: z.string() }),
+      base.extend({
+        storedVersion: id,
+        expectedOrigin: z.string(),
+        expectedCode: z.union([z.number(), z.string()]).optional(),
+      }),
       base.extend({
         data,
         session: z.uuid().optional(),
@@ -245,12 +238,21 @@ app.post('/api/send', async (req, res) => {
   }
   if (stored) {
     const { status, duration, size } = result;
-    return res.json({ status, duration, size, warning });
+    let codeMatched;
+    if (v.expectedCode !== undefined) {
+      try {
+        codeMatched = JSON.parse(result.body)?.code === v.expectedCode;
+      } catch {
+        codeMatched = false;
+      }
+    }
+    return res.json({ status, duration, size, warning, codeMatched });
   }
   res.json({ ...result, warning });
 });
 const onError: express.ErrorRequestHandler = (error, _req, res, _next) => {
   if (error instanceof z.ZodError) return res.status(400).json({ error: '参数有误，请检查名称及请求配置' });
+  if (error instanceof BatchConflict) return res.status(409).json({ error: error.message });
   if (error instanceof Problem) return res.status(400).json({ error: error.message });
   if (error.status === 413) return res.status(413).json({ error: '请求超过大小限制' });
   console.error(error.code || error.name);

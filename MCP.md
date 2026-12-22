@@ -48,6 +48,9 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 |bruno_history|查询最近 100 条记录内的状态与耗时|
 |bruno_create|创建集合、文件夹、集合环境或 HTTP 请求|
 |bruno_update|凭 id 和 version 修改名称、请求配置，移动请求，按名称合并变量|
+|bruno_batch_create|一次创建最多 100 个节点，同名同类复用|
+|bruno_sync|预览或提交增量同步，版本冲突整批回滚|
+|bruno_batch_run|按顺序执行最多 20 个已授权测试并汇总断言|
 |bruno_run|仅在配置发送许可后出现，执行已保存版本并返回状态、耗时、字节数|
 
 写入示例，假设目标集合 ID 是 12。变量值在 Bruno 内设置，避免把真实凭据给 Agent。
@@ -68,6 +71,27 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 
 更新时例如 `{"id":42,"version":1,"config":{"method":"HEAD"}}`。只传需要修改的字段。params、headers、form 数组分别整体替换，行结构是 name、value、enabled。遇到版本冲突需重新读取。创建失败或超时后先查重。没有删除工具。
 
+## 批量创建和同步
+
+启用 BRUNO_MCP_WRITE=1 后，调用 `bruno_batch_create` 或 `bruno_sync`。以下为两者通用的参数示例。
+
+```json
+{
+  "dryRun": true,
+  "items": [
+    {"ref":"root","kind":"collection","name":"商品测试"},
+    {"ref":"env","kind":"environment","name":"Test","parentRef":"root","vars":[{"name":"baseUrl","value":"https://api.example.org","enabled":true}]},
+    {"ref":"folder","kind":"folder","name":"查询","parentRef":"root"},
+    {"ref":"health","kind":"request","name":"健康检查","parentRef":"folder","config":{"method":"GET","url":"{{baseUrl}}/health","auth":"none"}}
+  ]
+}
+```
+
+- 每批 1–100 项，总大小不超过 1 MB。ref 为批内唯一的字母、数字、下划线或短横线。按父级在前、子级在后排序，parentRef 指向前一项，或用 parent_id 指向已存在的节点。
+- `dryRun:true` 不写库，逐项返回 ref、action、id 和当前 version。新节点预览时没有真实 ID。确认预览后改用 `dryRun:false`。
+- `bruno_batch_create` 对同一父级、同一类型、同名的唯一条目返回 reuse，不更新内容。同名请求指定的方法不一致会报错。名称有歧义时先核对目录。
+- `bruno_sync` 预览返回 create、update 或 reuse。提交时给每个 update 项补上对应 id 和 version，防止覆盖并发编辑。重命名时从一开始就传 id 和 version。未提供的字段保留，params、headers、form 传入后整体替换，vars 按名称合并。不存在于清单中的记录保留。每批一个事务，失败整批回滚，超时先查再重试。
+
 ## 可选发送
 
 HTTP 模式在服务端、stdio 模式在客户端的 env 中同时配置以下两项，重连后生效。
@@ -78,6 +102,22 @@ BRUNO_MCP_ORIGIN=https://api.example.com
 ```
 
 每项按请求 ID、请求版本、环境 ID 排列，环境 0 表示不使用集合环境。示例可调用 `bruno_run` 并传入 `{"requestId":42,"version":3,"environmentId":7}`。目标来源是解析变量后的协议、主机和非默认端口，不带路径或尾斜杠。私网目标还需要 Web 服务本身的 ALLOWED_ORIGINS 许可。不自动跟随跳转。修改请求会增加版本，需要重新授权。环境和上级变量的值不随请求版本冻结，可能改变路径、参数或身份，执行前应核对。建议执行客户端关闭写入，并由客户端确认每次发送。
+
+### 批量测试
+
+`bruno_batch_run` 与 `bruno_run` 共用 BRUNO_MCP_RUN 和 BRUNO_MCP_ORIGIN 的许可。只有配置执行清单后才注册。每批 1–20 项，发送前统一核对授权组合、请求版本和环境归属，发送时逐项检查实际来源和最新请求版本。
+
+```json
+{
+  "stopOnFailure": true,
+  "cases": [
+    {"requestId":42,"version":3,"environmentId":7,"expectedStatus":200,"expectedCode":0,"maxMs":2000},
+    {"requestId":51,"version":1,"environmentId":0,"expectedStatus":204}
+  ]
+}
+```
+
+HTTP 默认期望 2xx。expectedCode 严格比较响应 JSON 顶层 code，字符串和数字区分类型。maxMs 是耗时断言，不改变请求超时。返回 total、passed、failed、skipped 和逐项 results，不返回响应正文。默认首个失败后停止，显式传 false 可继续。已发送的外部请求不能回滚，遇到超时先检查历史与实际业务状态。
 
 ## 数据边界
 
