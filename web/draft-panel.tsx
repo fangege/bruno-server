@@ -47,7 +47,17 @@ export function DraftPanel({
   const draft = drafts[id];
   const remote = items.find((n) => n.id === id);
   const conflict = draft && remote && remote.version !== draft.baseVersion;
-  const title = !draft ? '本地草稿' : !remote ? '原请求已删除' : conflict ? '请求版本冲突' : '本地草稿';
+  const title = !draft
+    ? '本地草稿'
+    : !remote
+      ? draft.js
+        ? '原文件已删除'
+        : '原请求已删除'
+      : conflict
+        ? draft.js
+          ? '文件版本冲突'
+          : '请求版本冲突'
+        : '本地草稿';
   return (
     <dialog className="draftPanel" ref={dialog} onCancel={close} aria-label={title}>
       <div className="bar">
@@ -70,7 +80,15 @@ export function DraftPanel({
                     #{d.id} · {new Date(d.updatedAt).toLocaleString()}
                   </small>
                   <i />
-                  <b>{!n ? '原请求已删除' : n.version !== d.baseVersion ? '版本冲突' : '查看'}</b>
+                  <b>
+                    {!n
+                      ? d.js
+                        ? '原文件已删除'
+                        : '原请求已删除'
+                      : n.version !== d.baseVersion
+                        ? '版本冲突'
+                        : '查看'}
+                  </b>
                 </button>
               );
             })}
@@ -81,12 +99,16 @@ export function DraftPanel({
             {draft.name} · #{draft.id} · 草稿基于 v{draft.baseVersion}
             {remote ? ' · 服务端 v' + remote.version : ''}
           </p>
-          {!remote && (
-            <p>本地草稿仍在。可另存为新请求或导出 JSON。原请求中已加密保存的变量值需要重新填写。</p>
-          )}
+          {!remote &&
+            (draft.js ? (
+              <p>本地草稿仍在，可另存为新 JS 文件或导出 JSON。</p>
+            ) : (
+              <p>本地草稿仍在。可另存为新请求或导出 JSON。原请求中已加密保存的变量值需要重新填写。</p>
+            ))}
           {conflict && (
             <p>
-              保留本地版本会采用整份本地请求配置，保留服务端的名称和位置。请检查差异，确认后仍需手动保存。
+              保留本地版本会采用整份本地{draft.js ? '文件内容' : '请求配置'}
+              ，保留服务端的名称和位置。请检查差异，确认后仍需手动保存。
             </p>
           )}
           <div className="draftCompare">
@@ -97,7 +119,7 @@ export function DraftPanel({
                   <p>{fields(draft.baseData, data)}</p>
                   <details>
                     <summary>查看{label}内容</summary>
-                    <pre>{JSON.stringify(data, null, 2)}</pre>
+                    <pre>{draft.js ? data.body : JSON.stringify(data, null, 2)}</pre>
                   </details>
                 </div>
               ),

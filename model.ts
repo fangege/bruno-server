@@ -56,7 +56,7 @@ export const id = z.number().int().positive();
 export const save = z.object({ name: z.string().trim().min(1).max(255), data });
 export const create = save.extend({
   parent_id: id.nullable(),
-  kind: z.enum(['collection', 'folder', 'request', 'environment']),
+  kind: z.enum(['collection', 'folder', 'request', 'environment', 'js']),
 });
 export type Data = z.infer<typeof data>;
 export type Item = z.infer<typeof create> & { id: number; version: number };

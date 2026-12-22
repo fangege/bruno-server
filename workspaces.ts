@@ -4,6 +4,14 @@ import { z } from 'zod';
 import { id, Problem } from './model.ts';
 
 export async function migrateWorkspaces(pool: Pool) {
+  const [[kind]] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM bruno_nodes LIKE 'kind'");
+  if (!kind.Type.includes("'js'")) {
+    if (kind.Type !== "enum('collection','folder','request','environment')")
+      throw new Error('无法自动升级未知的 bruno_nodes.kind 类型');
+    await pool.query(
+      "ALTER TABLE bruno_nodes MODIFY kind ENUM('collection','folder','request','environment','js') NOT NULL",
+    );
+  }
   // Existing node IDs stay intact. Order and history inherit scope through their node FK.
   const [cols] = await pool.query<RowDataPacket[]>("SHOW COLUMNS FROM bruno_globals LIKE 'id'");
   if (cols[0].Type.startsWith('tinyint'))

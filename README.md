@@ -72,7 +72,31 @@ npm start
 - **忽略** 会保存到共享目录配置，Web 批量运行会跳过该目录及其后代。可取消忽略。单独发送请求不受影响。
 - **信息** 显示路径、ID、版本、请求数和忽略情况。**设置** 可管理变量、脚本和测试。
 - **运行** 打开预览，选择环境并核对请求，再点击「开始运行」确认。会按目录顺序发送真实请求，使用已保存版本和当前 Cookie，运行时变量在本次运行内共享，结束后丢弃。本地草稿和附件不参与。脚本异常或断言失败视为失败，没有断言时要求 HTTP 2xx。默认失败停止，可取消勾选。已发送的操作无法回滚，停止后仍应检查实际业务状态。
-- 当前批量运行由 Web 页面执行，结果仅在弹窗中展示。桌面版的 New App、New JS File、文件管理器与终端入口尚未提供。
+- 当前批量运行由 Web 页面执行，结果仅在弹窗中展示。桌面版的 New App、文件管理器与终端入口尚未提供。
+
+## 新建 JS 文件
+
+右键集合或文件夹，选择「新建 JS 文件」。例如在集合下创建 utils 文件夹，再创建 common.js，写入以下内容并按 Ctrl+S。
+
+```js
+module.exports = {
+  checkSuccess(body) {
+    return body?.code === 0;
+  }
+};
+```
+
+在同一集合的 Tests 中引用，也可以在 Pre Request 或 Post Response 使用。
+
+```js
+const { checkSuccess } = require('/utils/common');
+test('业务成功', () => expect(checkSuccess(res.getBody())).to.equal(true));
+```
+
+- 输入 `require('/` 可补全集合内的路径。以 / 开头从集合根目录查找，./ 和 ../ 从当前脚本所属目录查找。引用可以省略 .js，区分大小写。重命名和移动文件后需自行更新引用。
+- 支持 module.exports、exports、嵌套依赖和循环依赖。单段脚本内重复加载复用模块，循环引用只能看到当时已导出的值。不同节点和阶段之间请用 bru.setVar 传值。不能加载其他集合、主机文件、Node 内置模块或 npm 包。
+- 单文件上限 128K 字符。草稿留在浏览器，执行只使用已保存的文件。代码以明文保存在共享数据库，请用变量传递凭据。文件不单独执行，也不计入批量运行的请求数。
+- 首次启动自动在 bruno_nodes.kind 枚举末尾添加 js，旧库需要 ALTER 权限。部署时请同步升级各实例。
 
 ## 集合、文件夹和请求脚本
 
@@ -115,7 +139,7 @@ test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000)
 - `req` 提供 getUrl/setUrl、getMethod/setMethod、getHeader/getHeaders/setHeader/deleteHeader、getBody/setBody。修改只影响本次发送。读取的是编辑器配置，不含代理自动添加的 Cookie 和认证头。正文接口面向文本和 JSON。
 - `res` 在 Post Response 和 Tests 可用，提供 getBody、getHeader/getHeaders、getStatus、getStatusText、getResponseTime。各阶段使用独立 QuickJS 实例，通过 bru.setVar 传递 JSON 可序列化数据。
 - **Vars** 可查看变量名和清空运行时变量。变量按标签页、工作区、集合和环境隔离，随请求交给代理解析，不写共享环境。刷新页面或切换工作区会清空。运行时最多 200 项，序列化总长最多 128K 字符。测试和日志仅保留在当前页面，日志或失败信息中可能包含敏感数据。
-- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本，不支持 require 或异步请求。MCP 暂不执行带有自身或继承脚本的请求。
+- 仅执行可信脚本。脚本能修改目标地址、请求内容并读取响应和运行时变量。浏览器 Worker 内的 QuickJS 不提供 Node、DOM 或网络 API。每阶段脚本最长 65536 字符，QuickJS 堆限制 48 MiB，执行预算约 1 秒，Worker 总超时 5 秒。仅支持同步脚本和集合内的 CommonJS 模块，不支持异步请求。MCP 暂不执行带有自身或继承脚本的请求。
 
 ## 编辑与导入
 

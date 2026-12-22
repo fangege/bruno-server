@@ -28,7 +28,8 @@ import dark, { palette as night } from './vendor/bruno/dark.js';
 import light, { palette as day } from './vendor/bruno/light.js';
 import Method from './vendor/bruno/RequestMethod/index.js';
 import { empty, type Item, type Data, type HistoryEntry } from '../model.ts';
-import { layersFor, parentsFor, hasScripts } from '../variables.ts';
+import { ModulePaths, JsonEditor } from './json.tsx';
+import { moduleFiles, moduleVersions, layersFor, parentsFor, hasScripts } from '../variables.ts';
 import { Tools, session } from './dialogs.tsx';
 import { Layers } from './variables.tsx';
 import { Editor, GroupConfig, type Attachment, Pairs, type Result } from './editor.tsx';
@@ -64,6 +65,7 @@ const labels = {
   folder: '文件夹',
   request: '请求',
   environment: '环境',
+  js: 'JS 文件',
 };
 type Modal = {
   clone?: Item;
@@ -169,6 +171,11 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const conflict = active && draft && draft.baseVersion !== active.version;
   const data = active && (draft?.data || active.data);
   const parents = active ? parentsFor(items, active.parent_id) : [];
+  const moduleRoot = isGroup ? ancestor(modal.item ?? find(modal.parent_id)) : collection;
+  const paths = useMemo(
+    () => (moduleRoot ? moduleFiles(items, moduleRoot.id).map((f) => f.path) : []),
+    [items, moduleRoot],
+  );
   const missing = Object.values(drafts).filter((d) => !find(d.id));
   const draftCount = Object.keys(drafts).length;
   async function latest() {
@@ -202,8 +209,13 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     const parent = find(d.parentId) ?? items.find((n) => n.kind === 'collection');
     if (!parent) return alert('请先创建一个集合，再从本地草稿另存。');
     showPanel(null);
-    edit({ kind: 'request', parent_id: parent.id, copy: d.data, recoverId: find(d.id) ? undefined : d.id });
-    rename(d.name.slice(0, 250) + ' 副本');
+    edit({
+      kind: d.js ? 'js' : 'request',
+      parent_id: parent.id,
+      copy: d.data,
+      recoverId: find(d.id) ? undefined : d.id,
+    });
+    rename(d.js ? d.name.slice(0, -3).slice(0, 246) + ' 副本.js' : d.name.slice(0, 250) + ' 副本');
     setVars(d.data.vars.filter((r) => !r.stored));
   }
   function message(e: unknown) {
@@ -221,7 +233,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       setGlobals(g);
       setItems(list);
       const first =
-        list.find((n) => n.id === current && n.kind === 'request') || list.find((n) => n.kind === 'request');
+        list.find((n) => n.id === current && (n.kind === 'request' || n.kind === 'js')) ||
+        list.find((n) => n.kind === 'request');
       select(first?.id || 0);
       setTabs(first ? [first.id] : []);
       setRefreshFailed(false);
@@ -267,15 +280,16 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   }
   function duplicate(n: Item) {
     const source = drafts[n.id]?.data || n.data;
-    edit({ kind: 'request', parent_id: n.parent_id, copy: source });
-    rename(n.name.slice(0, 250) + ' 副本');
+    edit({ kind: n.kind, parent_id: n.parent_id, copy: source });
+    rename(n.kind === 'js' ? n.name.slice(0, -3).slice(0, 246) + ' 副本.js' : n.name.slice(0, 250) + ' 副本');
     setVars(source.vars.filter((r) => !r.stored));
     if (source.vars.some((r) => r.stored)) notify('副本不会复制已加密的请求变量，请重新填写');
   }
   async function command(node: Item, cmd: Command) {
     setMenu(undefined);
     if (pending) return;
-    if (cmd === 'request' || cmd === 'folder' || cmd === 'environment') return start(cmd, node.id);
+    if (cmd === 'js' || cmd === 'request' || cmd === 'folder' || cmd === 'environment')
+      return start(cmd, node.id);
     if (cmd === 'settings' || cmd === 'script')
       return start(node.kind, node.parent_id, node, cmd === 'script');
     if (cmd === 'info' || cmd === 'run') return setGroupView({ root: node, info: cmd === 'info' });
@@ -367,7 +381,11 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         setItems((list) => list.map((n) => (n.id === item.id ? { ...n, ...v } : n)));
         const previous = drafts[item.id];
         if (previous && previous.baseVersion === item.version && v.version)
-          local.update(item.id, { ...previous, name, parentId: parent_id, baseVersion: v.version }, true);
+          local.update(
+            item.id,
+            { ...previous, name: v.name ?? name, parentId: parent_id, baseVersion: v.version },
+            true,
+          );
         if (parent_id !== item.parent_id) {
           fold([]);
           search('');
@@ -378,7 +396,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         fold([]);
         search('');
         showHistory(null);
-        if (kind === 'request') open(v.id);
+        if (kind === 'request' || kind === 'js') open(v.id);
         if (modal.recoverId) local.update(modal.recoverId);
         if (kind === 'collection' || kind === 'folder') {
           select(0);
@@ -428,7 +446,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       const updated = await api<Partial<Item>>('nodes/' + current, 'PUT', { ...active, data });
       setItems((list) => list.map((n) => (n.id === current ? { ...n, ...updated } : n)));
       local.saved({ ...active, ...updated }, data);
-      notify('请求已保存');
+      notify(active.kind === 'js' ? 'JS 文件已保存' : '请求已保存');
     } catch (e) {
       if (e instanceof Conflict) await reconcile(current);
       else message(e);
@@ -437,6 +455,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     }
   }
   async function send() {
+    if (active?.kind === 'js') return;
     if (busy[current]) return busy[current].abort();
     if (!active || !data?.url.trim()) return notify('请填写请求地址');
     if (
@@ -450,15 +469,18 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
       )
     )
       return;
+    const filesJS = moduleFiles(items, parents[0].id);
     const chain = [...parents, { ...active, data }].filter(hasScripts);
     if (chain.length) {
-      const code = JSON.stringify(
+      const code = JSON.stringify([
+        moduleVersions(filesJS),
         chain.map((n) => [n.id, n.data.preRequest, n.data.postResponse, n.data.tests]),
-      );
+      ]);
       if (trusted.current.get(current) !== code) {
         if (
           !confirm(
-            '脚本来源：' +
+            (filesJS.length ? '可加载本集合的 ' + filesJS.length + ' 个已保存 JS 文件，请先核对代码。' : '') +
+              '脚本来源：' +
               chain.map((n) => n.name).join(' / ') +
               '。脚本可修改发送内容和目标地址，读取响应及运行时变量。请先检查 Script、Tests 和继承的脚本。信任并执行？',
           )
@@ -477,6 +499,8 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         env?.data.vars ?? [],
         runtime ?? new Map(),
         controller.signal,
+        items,
+        filesJS,
       );
       await run.phase('preRequest');
       const files =
@@ -500,6 +524,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
         {
           requestId: current,
           expectedVersion: active.version,
+          expectedModules: chain.length ? moduleVersions(filesJS) : undefined,
           expectedParents: parents.map(({ id, version }) => ({ id, version })),
           data: run.payload(),
           session,
@@ -581,7 +606,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
     return items
       .filter((n) => n.parent_id === parent && n.kind !== 'environment')
       .map((n) => {
-        const req = n.kind === 'request',
+        const req = n.kind === 'request' || n.kind === 'js',
           expanded = !!filter || !closed.includes(n.id);
         if (filter && req && !n.name.toLowerCase().includes(filter.toLowerCase())) return null;
         return (
@@ -641,7 +666,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
                   }
                 }}
               >
-                {req ? (
+                {n.kind === 'js' ? (
+                  <strong className="jsTag">JS</strong>
+                ) : req ? (
                   <Method item={{ type: 'http-request', request: drafts[n.id]?.data || n.data }} />
                 ) : expanded ? (
                   <IconChevronDown />
@@ -693,480 +720,526 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const palette = darkMode ? night : day;
   return (
     <ThemeProvider theme={darkMode ? dark : light}>
-      <div
-        className="app"
-        style={
-          {
-            '--bg': palette.background.BASE,
-            '--fg': palette.text.BASE,
-            '--muted': palette.text.SUBTEXT0,
-            '--line': palette.border.BORDER1,
-            '--hover': palette.background.SURFACE0,
-            '--accent': palette.primary.SOLID,
-            '--green': palette.hues.GREEN,
-            '--blue': palette.hues.BLUE,
-            '--red': palette.hues.RED,
-            colorScheme: darkMode ? 'dark' : 'light',
-          } as React.CSSProperties
-        }
-      >
-        <header className="bar">
-          <button title="切换侧栏" onClick={() => toggle(!collapsed)}>
-            <IconLayoutSidebar />
-          </button>
-          <WorkspacePicker
-            api={api}
-            id={workspaceId}
-            activate={activate}
-            canLeave={async () => {
-              if (pending || Object.keys(busy).length) {
-                notify('请先完成保存或停止正在发送的请求');
-                return false;
-              }
-              if (
-                Object.values(attachments).some((a) => a.length) &&
-                !confirm('切换工作区将清除本地附件，是否继续？')
-              )
-                return false;
-              return local.canLeave();
-            }}
-          />
-          <i />
-          <button onClick={() => showTool('导入集合')}>导入集合</button>
-          <button
-            onClick={() => {
-              if (!group) return notify('请先新建集合');
-              showTool('导入 cURL');
-            }}
-          >
-            导入 cURL
-          </button>
-          <button onClick={() => showTool('Cookies')}>Cookies</button>
-          <button
-            disabled={!globals.version}
-            onClick={() => {
-              rename('');
-              setVars(globals.vars);
-              edit({ kind: 'global', parent_id: null });
-            }}
-          >
-            全局变量
-          </button>
-          <strong>
-            <img src="/logo.png" />
-            Bruno
-          </strong>
-          <button
-            title="切换主题"
-            onClick={() => {
-              localStorage.theme = darkMode ? 'light' : 'dark';
-              switchTheme(!darkMode);
-            }}
-          >
-            {darkMode ? <IconSun /> : <IconMoon />}
-          </button>
-        </header>
-        {menu && (
-          <NodeMenu menu={menu} clipboard={clipboard} close={() => setMenu(undefined)} action={command} />
-        )}
-        {groupView && (
-          <GroupDialog
-            {...groupView}
-            globals={globals.vars}
-            environment={envs[ancestor(groupView.root)?.id ?? 0] ?? 0}
-            items={items}
-            api={api}
-            close={() => setGroupView(undefined)}
-          />
-        )}
-        <main className="bar">
-          {!collapsed && (
-            <aside>
-              <div className="bar heading">
-                <IconCube />
-                {history ? 'History' : 'Collections'}
-                <i />
-                <button title="刷新" disabled={!local.ready || pending} onClick={refresh}>
-                  <IconRefresh />
-                </button>
-                <button
-                  title={history ? '返回集合' : '历史记录'}
-                  onClick={() =>
-                    history
-                      ? showHistory(null)
-                      : api<HistoryEntry[]>('history').then(showHistory).catch(message)
-                  }
-                >
-                  {history ? <IconCube /> : <IconHistory />}
-                </button>
-                {clipboard?.kind === 'collection' && (
-                  <button onClick={() => command(clipboard, 'paste')}>粘贴集合</button>
+      <ModulePaths.Provider value={paths}>
+        <div
+          className="app"
+          style={
+            {
+              '--bg': palette.background.BASE,
+              '--fg': palette.text.BASE,
+              '--muted': palette.text.SUBTEXT0,
+              '--line': palette.border.BORDER1,
+              '--hover': palette.background.SURFACE0,
+              '--accent': palette.primary.SOLID,
+              '--green': palette.hues.GREEN,
+              '--blue': palette.hues.BLUE,
+              '--red': palette.hues.RED,
+              colorScheme: darkMode ? 'dark' : 'light',
+            } as React.CSSProperties
+          }
+        >
+          <header className="bar">
+            <button title="切换侧栏" onClick={() => toggle(!collapsed)}>
+              <IconLayoutSidebar />
+            </button>
+            <WorkspacePicker
+              api={api}
+              id={workspaceId}
+              activate={activate}
+              canLeave={async () => {
+                if (pending || Object.keys(busy).length) {
+                  notify('请先完成保存或停止正在发送的请求');
+                  return false;
+                }
+                if (
+                  Object.values(attachments).some((a) => a.length) &&
+                  !confirm('切换工作区将清除本地附件，是否继续？')
+                )
+                  return false;
+                return local.canLeave();
+              }}
+            />
+            <i />
+            <button onClick={() => showTool('导入集合')}>导入集合</button>
+            <button
+              onClick={() => {
+                if (!group) return notify('请先新建集合');
+                showTool('导入 cURL');
+              }}
+            >
+              导入 cURL
+            </button>
+            <button onClick={() => showTool('Cookies')}>Cookies</button>
+            <button
+              disabled={!globals.version}
+              onClick={() => {
+                rename('');
+                setVars(globals.vars);
+                edit({ kind: 'global', parent_id: null });
+              }}
+            >
+              全局变量
+            </button>
+            <strong>
+              <img src="/logo.png" />
+              Bruno
+            </strong>
+            <button
+              title="切换主题"
+              onClick={() => {
+                localStorage.theme = darkMode ? 'light' : 'dark';
+                switchTheme(!darkMode);
+              }}
+            >
+              {darkMode ? <IconSun /> : <IconMoon />}
+            </button>
+          </header>
+          {menu && (
+            <NodeMenu menu={menu} clipboard={clipboard} close={() => setMenu(undefined)} action={command} />
+          )}
+          {groupView && (
+            <GroupDialog
+              {...groupView}
+              globals={globals.vars}
+              environment={envs[ancestor(groupView.root)?.id ?? 0] ?? 0}
+              items={items}
+              api={api}
+              close={() => setGroupView(undefined)}
+            />
+          )}
+          <main className="bar">
+            {!collapsed && (
+              <aside>
+                <div className="bar heading">
+                  <IconCube />
+                  {history ? 'History' : 'Collections'}
+                  <i />
+                  <button title="刷新" disabled={!local.ready || pending} onClick={refresh}>
+                    <IconRefresh />
+                  </button>
+                  <button
+                    title={history ? '返回集合' : '历史记录'}
+                    onClick={() =>
+                      history
+                        ? showHistory(null)
+                        : api<HistoryEntry[]>('history').then(showHistory).catch(message)
+                    }
+                  >
+                    {history ? <IconCube /> : <IconHistory />}
+                  </button>
+                  {clipboard?.kind === 'collection' && (
+                    <button onClick={() => command(clipboard, 'paste')}>粘贴集合</button>
+                  )}
+                  <button title="新建集合" onClick={() => start('collection')}>
+                    <IconPlus />
+                  </button>
+                </div>
+                {history ? (
+                  <>
+                    {!history.length && <p>暂无请求历史</p>}
+                    {history.map((h) => (
+                      <button
+                        className="record"
+                        key={h.id}
+                        onClick={() => {
+                          open(h.request_id);
+                          showHistory(null);
+                        }}
+                      >
+                        <span>
+                          {h.method}　{find(h.request_id)?.name}
+                        </span>
+                        <small>
+                          {new Date(h.created_at).toLocaleString()} · {h.status} · {h.duration} ms
+                        </small>
+                      </button>
+                    ))}
+                  </>
+                ) : (
+                  <>
+                    <label className="search bar">
+                      <IconSearch />
+                      <input placeholder="搜索请求" value={filter} onChange={(e) => search(e.target.value)} />
+                    </label>
+                    {tree(null)}
+                    {!items.length && !loading && (
+                      <button className="new" onClick={() => start('collection')}>
+                        <IconPlus /> 新建集合
+                      </button>
+                    )}
+                  </>
                 )}
-                <button title="新建集合" onClick={() => start('collection')}>
+              </aside>
+            )}
+            <article>
+              <div className="bar heading">
+                {collection && (
+                  <button title="集合设置" onClick={() => start('collection', null, collection)}>
+                    <IconCube />
+                    {collection.name}
+                  </button>
+                )}
+                <i />
+                {collection && (
+                  <>
+                    <div className="bar env">
+                      <IconDatabase />
+                      <select
+                        aria-label="环境"
+                        value={env?.id || 0}
+                        onChange={(e) =>
+                          e.target.value === 'new'
+                            ? start('environment', collection.id)
+                            : choose(collection.id, Number(e.target.value))
+                        }
+                      >
+                        <option value="0">No Environment</option>
+                        {environments.map((n) => (
+                          <option key={n.id} value={n.id}>
+                            {n.name}
+                          </option>
+                        ))}
+                        <option value="new">＋ 新建环境</option>
+                      </select>
+                    </div>
+                    <button title="环境设置" onClick={() => start('environment', collection.id, env)}>
+                      <IconSettings />
+                    </button>
+                  </>
+                )}
+              </div>
+              <div className="bar tabs">
+                {tabs.map((id) => {
+                  const n = find(id);
+                  return (
+                    n && (
+                      <div key={id} className={'bar tab ' + (id === current ? 'chosen' : '')}>
+                        <button onClick={() => open(id)}>
+                          {n.kind === 'js' ? (
+                            <strong className="jsTag">JS</strong>
+                          ) : (
+                            <Method item={{ type: 'http-request', request: drafts[id]?.data || n.data }} />
+                          )}
+                          <span>{n.name}</span>
+                          {drafts[id] && <small className="accent">●</small>}
+                        </button>
+                        <button title="关闭" onClick={() => close(id)}>
+                          <IconX />
+                        </button>
+                      </div>
+                    )
+                  );
+                })}
+                <button
+                  title="添加请求"
+                  onClick={() => (group ? start('request', group.id) : start('collection'))}
+                >
                   <IconPlus />
                 </button>
               </div>
-              {history ? (
-                <>
-                  {!history.length && <p>暂无请求历史</p>}
-                  {history.map((h) => (
-                    <button
-                      className="record"
-                      key={h.id}
-                      onClick={() => {
-                        open(h.request_id);
-                        showHistory(null);
-                      }}
-                    >
-                      <span>
-                        {h.method}　{find(h.request_id)?.name}
-                      </span>
-                      <small>
-                        {new Date(h.created_at).toLocaleString()} · {h.status} · {h.duration} ms
-                      </small>
-                    </button>
-                  ))}
-                </>
-              ) : (
-                <>
-                  <label className="search bar">
-                    <IconSearch />
-                    <input placeholder="搜索请求" value={filter} onChange={(e) => search(e.target.value)} />
-                  </label>
-                  {tree(null)}
-                  {!items.length && !loading && (
-                    <button className="new" onClick={() => start('collection')}>
-                      <IconPlus /> 新建集合
+              {local.error && <div className="draftBanner bad">草稿未能持久化 · {local.error}</div>}
+              {refreshFailed && (
+                <div className="draftBanner bad">
+                  请求加载失败，请检查服务连接或加密密钥。<button onClick={refresh}>重试</button>
+                </div>
+              )}
+              {!loading && !refreshFailed && missing.length > 0 && (
+                <div className="draftBanner">
+                  有 {missing.length} 份草稿的原节点已删除。
+                  <button onClick={() => showPanel(missing[0].id)}>找回草稿</button>
+                </div>
+              )}
+              {active && draft && (
+                <div className="draftBanner">
+                  <span>
+                    {conflict
+                      ? '版本冲突 · 本地 v' + draft.baseVersion + ' / 服务端 v' + active.version
+                      : local.error
+                        ? '草稿仅在内存中'
+                        : local.saving
+                          ? '正在保存本地草稿…'
+                          : '本地草稿 · 未同步到服务器'}
+                  </span>
+                  <i />
+                  {conflict && (
+                    <button disabled={pending} onClick={() => showPanel(current)}>
+                      处理冲突
                     </button>
                   )}
-                </>
+                  <button disabled={pending} onClick={() => discard(draft)}>
+                    放弃修改
+                  </button>
+                </div>
               )}
-            </aside>
+              {active?.kind === 'js' && data ? (
+                <div className="moduleEditor">
+                  <div className="bar">
+                    <strong className="jsTag">JS</strong>
+                    <strong>{active.name}</strong>
+                    <i />
+                    <button title="编辑文件设置" onClick={() => start('js', active.parent_id, active)}>
+                      设置
+                    </button>
+                    <button className="primary" disabled={pending || !draft} onClick={save}>
+                      保存
+                    </button>
+                  </div>
+                  <p className="muted">保存后可在本集合的脚本中引用。编辑草稿不会影响运行。</p>
+                  <code>
+                    require({JSON.stringify('/' + [...parents.slice(1), active].map((n) => n.name).join('/'))}
+                    )
+                  </code>
+                  <JsonEditor
+                    key={current}
+                    script="JavaScript 模块"
+                    text={data.body}
+                    dark={darkMode}
+                    change={(body) => local.change(active, { ...data, body })}
+                  />
+                </div>
+              ) : active && data ? (
+                <Editor
+                  parents={parents}
+                  key={current}
+                  runtime={runtimeDisplay}
+                  clearRuntime={() => {
+                    resets.current.set(scope, generation + 1);
+                    setRuntimes((prev) => ({ ...prev, [scope]: new Map() }));
+                  }}
+                  dark={darkMode}
+                  files={attachments[current] ?? []}
+                  setFiles={(files) => setAttachments((all) => ({ ...all, [current]: files }))}
+                  layers={layersFor(items, active, env?.id ?? null, globals.vars)}
+                  value={data}
+                  change={(d) => local.change(active, d)}
+                  save={save}
+                  send={send}
+                  busy={!!busy[current]}
+                  dirty={!!drafts[current]}
+                  {...result[current]}
+                />
+              ) : (
+                <div className="center welcome">
+                  <img src="/logo.png" />
+                  <h2>{loading ? '正在加载…' : group?.name || 'Bruno'}</h2>
+                  {!loading && (
+                    <>
+                      {group && (
+                        <button className="primary" onClick={() => start('request', group.id)}>
+                          <IconPlus />
+                          新建请求
+                        </button>
+                      )}
+                      <button className={collection ? '' : 'primary'} onClick={() => start('collection')}>
+                        <IconCube />
+                        新建集合
+                      </button>
+                      {group && (
+                        <button onClick={() => start('folder', group.id)}>
+                          <IconFolderPlus />
+                          新建文件夹
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </article>
+          </main>
+          <footer className="bar">
+            <IconDatabase /> MySQL <i />
+            {draftCount > 0 && (
+              <button disabled={pending || loading || refreshFailed} onClick={() => showPanel(0)}>
+                本地草稿 ({draftCount})
+              </button>
+            )}
+            　Bruno Web
+          </footer>
+          {panel !== null && (
+            <DraftPanel
+              id={panel}
+              drafts={drafts}
+              items={items}
+              close={() => showPanel(null)}
+              choose={showPanel}
+              open={(id) => {
+                showPanel(null);
+                open(id);
+              }}
+              discard={discard}
+              copy={recover}
+              keep={(d, n) => {
+                local.update(
+                  d.id,
+                  {
+                    ...d,
+                    name: n.name,
+                    parentId: n.parent_id,
+                    baseData: n.data,
+                    baseVersion: n.version,
+                    updatedAt: Date.now(),
+                  },
+                  true,
+                );
+                showPanel(null);
+                open(n.id);
+                notify('已保留本地版本，确认后请手动保存');
+              }}
+            />
           )}
-          <article>
-            <div className="bar heading">
-              {collection && (
-                <button title="集合设置" onClick={() => start('collection', null, collection)}>
-                  <IconCube />
-                  {collection.name}
-                </button>
-              )}
-              <i />
-              {collection && (
-                <>
-                  <div className="bar env">
-                    <IconDatabase />
-                    <select
-                      aria-label="环境"
-                      value={env?.id || 0}
-                      onChange={(e) =>
-                        e.target.value === 'new'
-                          ? start('environment', collection.id)
-                          : choose(collection.id, Number(e.target.value))
-                      }
-                    >
-                      <option value="0">No Environment</option>
-                      {environments.map((n) => (
+          {notice && <div role="status">{notice}</div>}
+          {tool && (
+            <Tools
+              kind={tool}
+              close={() => showTool('')}
+              api={api}
+              apply={(d) => {
+                edit({ kind: 'request', parent_id: group!.id, copy: d });
+                rename('cURL Request');
+                setVars([]);
+              }}
+              imported={async () => {
+                const list = await api<Item[]>('tree');
+                setItems((old) => [...old, ...list.filter((n) => !old.some((x) => x.id === n.id))]);
+                search('');
+                showHistory(null);
+                toggle(false);
+                notify('集合已导入');
+              }}
+            />
+          )}
+          {modal && (
+            <dialog
+              className={isGroup ? 'groupSettings' : undefined}
+              ref={dialog}
+              onCancel={() => edit(null)}
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submit();
+                }}
+              >
+                <div className="bar">
+                  <h3>
+                    {modal.clone
+                      ? '克隆'
+                      : modal.renameOnly
+                        ? '重命名'
+                        : modal.copy
+                          ? '另存为'
+                          : modal.item || modal.kind === 'global'
+                            ? '编辑'
+                            : '新建'}
+                    {labels[modal.kind]}
+                  </h3>
+                  <i />
+                  <button type="button" title="关闭" onClick={() => edit(null)}>
+                    <IconX />
+                  </button>
+                </div>
+                {modal.kind === 'request' || modal.kind === 'js' ? (
+                  <p>保存位置</p>
+                ) : (
+                  <p>{find(modal.parent_id)?.name}</p>
+                )}
+                {(modal.kind === 'request' || modal.kind === 'js') && (
+                  <select
+                    aria-label="保存位置"
+                    className="box"
+                    style={{ margin: '0 0 12px' }}
+                    value={modal.parent_id ?? ''}
+                    onChange={(e) => edit({ ...modal, parent_id: Number(e.target.value) })}
+                  >
+                    {items
+                      .filter((n) => n.kind === 'collection' || n.kind === 'folder')
+                      .map((n) => (
                         <option key={n.id} value={n.id}>
-                          {n.name}
+                          {pathFor(n)}
                         </option>
                       ))}
-                      <option value="new">＋ 新建环境</option>
-                    </select>
-                  </div>
-                  <button title="环境设置" onClick={() => start('environment', collection.id, env)}>
-                    <IconSettings />
-                  </button>
-                </>
-              )}
-            </div>
-            <div className="bar tabs">
-              {tabs.map((id) => {
-                const n = find(id);
-                return (
-                  n && (
-                    <div key={id} className={'bar tab ' + (id === current ? 'chosen' : '')}>
-                      <button onClick={() => open(id)}>
-                        <Method item={{ type: 'http-request', request: drafts[id]?.data || n.data }} />
-                        <span>{n.name}</span>
-                        {drafts[id] && <small className="accent">●</small>}
-                      </button>
-                      <button title="关闭" onClick={() => close(id)}>
-                        <IconX />
-                      </button>
-                    </div>
+                  </select>
+                )}
+                {modal.kind !== 'global' && (
+                  <>
+                    <input
+                      className="box"
+                      autoFocus
+                      required
+                      maxLength={255}
+                      placeholder="名称"
+                      value={name}
+                      onChange={(e) => rename(e.target.value)}
+                    />
+                  </>
+                )}
+                {modal.clone ? (
+                  <p>
+                    复制「{modal.clone.name}
+                    」的最新已保存内容和全部子项，包括脚本和加密变量，不含历史和本地草稿。目标为{' '}
+                    {modal.parent_id ? pathFor(find(modal.parent_id)!) : '当前工作区'}。
+                  </p>
+                ) : modal.renameOnly ? null : isGroup ? (
+                  <Layers.Provider
+                    value={[
+                      globals.vars,
+                      ...parentsFor(items, modal.parent_id).map((n) => n.data.vars),
+                      vars,
+                    ]}
+                  >
+                    <GroupConfig
+                      initial={!!modal.scripts}
+                      dark={darkMode}
+                      value={groupData}
+                      parents={parentsFor(items, modal.parent_id)}
+                      patch={(v) => setGroupData((prev) => ({ ...prev, ...v }))}
+                    >
+                      <Pairs variables rows={vars} onChange={setVars} />
+                    </GroupConfig>
+                  </Layers.Provider>
+                ) : modal.kind === 'js' ? (
+                  <p className="muted">文件名自动补全 .js，移动或重命名后请同步更新引用路径。</p>
+                ) : (
+                  modal.kind !== 'request' && (
+                    <>
+                      <p>
+                        {modal.kind === 'global'
+                          ? '适用于所有集合，同名变量优先使用更具体的范围'
+                          : labels[modal.kind] + '变量'}
+                      </p>
+                      <Pairs variables rows={vars} onChange={setVars} />
+                    </>
                   )
-                );
-              })}
-              <button
-                title="添加请求"
-                onClick={() => (group ? start('request', group.id) : start('collection'))}
-              >
-                <IconPlus />
-              </button>
-            </div>
-            {local.error && <div className="draftBanner bad">草稿未能持久化 · {local.error}</div>}
-            {refreshFailed && (
-              <div className="draftBanner bad">
-                请求加载失败，请检查服务连接或加密密钥。<button onClick={refresh}>重试</button>
-              </div>
-            )}
-            {!loading && !refreshFailed && missing.length > 0 && (
-              <div className="draftBanner">
-                有 {missing.length} 份草稿的原请求已删除。
-                <button onClick={() => showPanel(missing[0].id)}>找回草稿</button>
-              </div>
-            )}
-            {active && draft && (
-              <div className="draftBanner">
-                <span>
-                  {conflict
-                    ? '版本冲突 · 本地 v' + draft.baseVersion + ' / 服务端 v' + active.version
-                    : local.error
-                      ? '草稿仅在内存中'
-                      : local.saving
-                        ? '正在保存本地草稿…'
-                        : '本地草稿 · 未同步到服务器'}
-                </span>
-                <i />
-                {conflict && (
-                  <button disabled={pending} onClick={() => showPanel(current)}>
-                    处理冲突
-                  </button>
                 )}
-                <button disabled={pending} onClick={() => discard(draft)}>
-                  放弃修改
-                </button>
-              </div>
-            )}
-            {active && data ? (
-              <Editor
-                parents={parents}
-                key={current}
-                runtime={runtimeDisplay}
-                clearRuntime={() => {
-                  resets.current.set(scope, generation + 1);
-                  setRuntimes((prev) => ({ ...prev, [scope]: new Map() }));
-                }}
-                dark={darkMode}
-                files={attachments[current] ?? []}
-                setFiles={(files) => setAttachments((all) => ({ ...all, [current]: files }))}
-                layers={layersFor(items, active, env?.id ?? null, globals.vars)}
-                value={data}
-                change={(d) => local.change(active, d)}
-                save={save}
-                send={send}
-                busy={!!busy[current]}
-                dirty={!!drafts[current]}
-                {...result[current]}
-              />
-            ) : (
-              <div className="center welcome">
-                <img src="/logo.png" />
-                <h2>{loading ? '正在加载…' : group?.name || 'Bruno'}</h2>
-                {!loading && (
-                  <>
-                    {group && (
-                      <button className="primary" onClick={() => start('request', group.id)}>
-                        <IconPlus />
-                        新建请求
-                      </button>
-                    )}
-                    <button className={collection ? '' : 'primary'} onClick={() => start('collection')}>
-                      <IconCube />
-                      新建集合
+                <div className="bar controls">
+                  {(modal.item?.kind === 'request' || modal.item?.kind === 'js') && (
+                    <button type="button" disabled={pending} onClick={() => duplicate(modal.item!)}>
+                      {modal.kind === 'js' ? '复制文件' : '复制请求'}
                     </button>
-                    {group && (
-                      <button onClick={() => start('folder', group.id)}>
-                        <IconFolderPlus />
-                        新建文件夹
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </article>
-        </main>
-        <footer className="bar">
-          <IconDatabase /> MySQL <i />
-          {draftCount > 0 && (
-            <button disabled={pending || loading || refreshFailed} onClick={() => showPanel(0)}>
-              本地草稿 ({draftCount})
-            </button>
+                  )}
+                  {modal.item && !modal.renameOnly && (
+                    <button
+                      disabled={pending}
+                      type="button"
+                      className="bad"
+                      onClick={() => remove(modal.item!)}
+                    >
+                      删除
+                    </button>
+                  )}
+                  <i />
+                  <button type="button" onClick={() => edit(null)}>
+                    取消
+                  </button>
+                  <button disabled={pending || (modal.kind !== 'global' && !name.trim())} className="primary">
+                    {modal.item || modal.kind === 'global' ? '保存' : '创建'}
+                  </button>
+                </div>
+              </form>
+            </dialog>
           )}
-          　Bruno Web
-        </footer>
-        {panel !== null && (
-          <DraftPanel
-            id={panel}
-            drafts={drafts}
-            items={items}
-            close={() => showPanel(null)}
-            choose={showPanel}
-            open={(id) => {
-              showPanel(null);
-              open(id);
-            }}
-            discard={discard}
-            copy={recover}
-            keep={(d, n) => {
-              local.update(
-                d.id,
-                {
-                  ...d,
-                  name: n.name,
-                  parentId: n.parent_id,
-                  baseData: n.data,
-                  baseVersion: n.version,
-                  updatedAt: Date.now(),
-                },
-                true,
-              );
-              showPanel(null);
-              open(n.id);
-              notify('已保留本地版本，确认后请手动保存');
-            }}
-          />
-        )}
-        {notice && <div role="status">{notice}</div>}
-        {tool && (
-          <Tools
-            kind={tool}
-            close={() => showTool('')}
-            api={api}
-            apply={(d) => {
-              edit({ kind: 'request', parent_id: group!.id, copy: d });
-              rename('cURL Request');
-              setVars([]);
-            }}
-            imported={async () => {
-              const list = await api<Item[]>('tree');
-              setItems((old) => [...old, ...list.filter((n) => !old.some((x) => x.id === n.id))]);
-              search('');
-              showHistory(null);
-              toggle(false);
-              notify('集合已导入');
-            }}
-          />
-        )}
-        {modal && (
-          <dialog className={isGroup ? 'groupSettings' : undefined} ref={dialog} onCancel={() => edit(null)}>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit();
-              }}
-            >
-              <div className="bar">
-                <h3>
-                  {modal.clone
-                    ? '克隆'
-                    : modal.renameOnly
-                      ? '重命名'
-                      : modal.copy
-                        ? '另存为'
-                        : modal.item || modal.kind === 'global'
-                          ? '编辑'
-                          : '新建'}
-                  {labels[modal.kind]}
-                </h3>
-                <i />
-                <button type="button" title="关闭" onClick={() => edit(null)}>
-                  <IconX />
-                </button>
-              </div>
-              {modal.kind === 'request' ? <p>保存位置</p> : <p>{find(modal.parent_id)?.name}</p>}
-              {modal.kind === 'request' && (
-                <select
-                  aria-label="保存位置"
-                  className="box"
-                  style={{ margin: '0 0 12px' }}
-                  value={modal.parent_id ?? ''}
-                  onChange={(e) => edit({ ...modal, parent_id: Number(e.target.value) })}
-                >
-                  {items
-                    .filter((n) => n.kind === 'collection' || n.kind === 'folder')
-                    .map((n) => (
-                      <option key={n.id} value={n.id}>
-                        {pathFor(n)}
-                      </option>
-                    ))}
-                </select>
-              )}
-              {modal.kind !== 'global' && (
-                <>
-                  <input
-                    className="box"
-                    autoFocus
-                    required
-                    maxLength={255}
-                    placeholder="名称"
-                    value={name}
-                    onChange={(e) => rename(e.target.value)}
-                  />
-                </>
-              )}
-              {modal.clone ? (
-                <p>
-                  复制「{modal.clone.name}
-                  」的最新已保存内容和全部子项，包括脚本和加密变量，不含历史和本地草稿。目标为{' '}
-                  {modal.parent_id ? pathFor(find(modal.parent_id)!) : '当前工作区'}。
-                </p>
-              ) : modal.renameOnly ? null : isGroup ? (
-                <Layers.Provider
-                  value={[globals.vars, ...parentsFor(items, modal.parent_id).map((n) => n.data.vars), vars]}
-                >
-                  <GroupConfig
-                    initial={!!modal.scripts}
-                    dark={darkMode}
-                    value={groupData}
-                    parents={parentsFor(items, modal.parent_id)}
-                    patch={(v) => setGroupData((prev) => ({ ...prev, ...v }))}
-                  >
-                    <Pairs variables rows={vars} onChange={setVars} />
-                  </GroupConfig>
-                </Layers.Provider>
-              ) : (
-                modal.kind !== 'request' && (
-                  <>
-                    <p>
-                      {modal.kind === 'global'
-                        ? '适用于所有集合，同名变量优先使用更具体的范围'
-                        : labels[modal.kind] + '变量'}
-                    </p>
-                    <Pairs variables rows={vars} onChange={setVars} />
-                  </>
-                )
-              )}
-              <div className="bar controls">
-                {modal.item?.kind === 'request' && (
-                  <button type="button" disabled={pending} onClick={() => duplicate(modal.item!)}>
-                    复制请求
-                  </button>
-                )}
-                {modal.item && !modal.renameOnly && (
-                  <button
-                    disabled={pending}
-                    type="button"
-                    className="bad"
-                    onClick={() => remove(modal.item!)}
-                  >
-                    删除
-                  </button>
-                )}
-                <i />
-                <button type="button" onClick={() => edit(null)}>
-                  取消
-                </button>
-                <button disabled={pending || (modal.kind !== 'global' && !name.trim())} className="primary">
-                  {modal.item || modal.kind === 'global' ? '保存' : '创建'}
-                </button>
-              </div>
-            </form>
-          </dialog>
-        )}
-      </div>
+        </div>
+      </ModulePaths.Provider>
     </ThemeProvider>
   );
 }

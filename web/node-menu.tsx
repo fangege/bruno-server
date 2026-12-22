@@ -16,7 +16,7 @@ import {
   IconX,
 } from '@tabler/icons-react';
 import type { Item, Data } from '../model.ts';
-import { parentsFor, hasScripts, layersFor } from '../variables.ts';
+import { moduleFiles, moduleVersions, parentsFor, hasScripts, layersFor } from '../variables.ts';
 import { ScriptRun, type Runtime } from './scripts.ts';
 import type { Result } from './editor.tsx';
 import { session } from './dialogs.tsx';
@@ -25,6 +25,7 @@ export type Menu = { node: Item; x: number; y: number };
 export type Command =
   | 'request'
   | 'folder'
+  | 'js'
   | 'environment'
   | 'script'
   | 'run'
@@ -114,6 +115,7 @@ export function NodeMenu({
     >
       {cmd('request', '新建请求', IconFilePlus)}
       {cmd('folder', '新建文件夹', IconFolderPlus)}
+      {cmd('js', '新建 JS 文件', IconCode)}
       {n.kind === 'collection' && cmd('environment', '新建环境', IconDatabase)}
       {cmd('script', '编辑脚本', IconCode)}
       {cmd('run', '运行', IconPlayerPlay)}
@@ -179,6 +181,7 @@ export function GroupDialog({ items, root, info, globals, environment, api, clos
   }, []);
   async function start() {
     if (controller.current || !enabled.length) return;
+    const files = moduleFiles(items, collection.id);
     const scripted = enabled.some((r) => r.chain.some(hasScripts));
     if (
       !confirm(
@@ -187,6 +190,7 @@ export function GroupDialog({ items, root, info, globals, environment, api, clos
           ' 个已保存请求，环境为 ' +
           (env?.name ?? '无环境') +
           '。' +
+          (scripted && files.length ? '集合包含 ' + files.length + ' 个可加载的 JS 文件。' : '') +
           (scripted ? '包含脚本，可更改目标地址和请求内容，请先核对来源。' : '') +
           '实际业务操作无法撤销，确认运行？',
       )
@@ -210,6 +214,8 @@ export function GroupDialog({ items, root, info, globals, environment, api, clos
             env?.data.vars ?? [],
             vars,
             c.signal,
+            items,
+            files,
           );
           await run.phase('preRequest');
           c.signal.throwIfAborted();
@@ -219,6 +225,7 @@ export function GroupDialog({ items, root, info, globals, environment, api, clos
             {
               requestId: node.id,
               expectedVersion: node.version,
+              expectedModules: chain.some(hasScripts) ? moduleVersions(files) : undefined,
               expectedParents: chain.slice(0, -1).map(({ id, version }) => ({ id, version })),
               session,
               environmentId: env?.id ?? null,

@@ -1,3 +1,4 @@
+import { moduleFiles, parentsFor } from '../variables.ts';
 import { z } from 'zod';
 import { methods, type Data, type Item } from '../model.ts';
 import type { Result } from './editor.tsx';
@@ -83,6 +84,8 @@ export class ScriptRun {
   environment: Data['vars'];
   signal: AbortSignal;
   chain: Item[];
+  items: Item[];
+  files: ReturnType<typeof moduleFiles>;
   constructor(
     chain: Item[],
     data: Data,
@@ -90,7 +93,11 @@ export class ScriptRun {
     environment: Data['vars'],
     runtime: Runtime,
     signal: AbortSignal,
+    items: Item[],
+    files: ReturnType<typeof moduleFiles>,
   ) {
+    this.items = items;
+    this.files = files;
     this.chain = chain;
     this.data = data;
     this.layers = layers;
@@ -112,6 +119,10 @@ export class ScriptRun {
       const out = await run(
         {
           source,
+          files: this.files,
+          directory: parentsFor(this.items, node.kind === 'request' ? node.parent_id : node.id)
+            .slice(1)
+            .map((n) => n.name),
           response: response && {
             status: response.status,
             statusText: response.statusText,

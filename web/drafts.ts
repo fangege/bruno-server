@@ -7,6 +7,7 @@ export type Draft = {
   id: number;
   name: string;
   parentId: number | null;
+  js?: boolean;
   baseVersion: number;
   baseData: Data;
   data: Data;
@@ -187,6 +188,7 @@ export function useDrafts(workspaceId: number) {
     const base = old ?? {
       id: item.id,
       name: item.name,
+      js: item.kind === 'js',
       parentId: item.parent_id,
       baseData: item.data,
       baseVersion: item.version,

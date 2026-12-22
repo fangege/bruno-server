@@ -1076,3 +1076,28 @@ dialog.groupRun {
   margin: 6px 0;
   color: var(--muted);
 }
+
+.jsTag {
+  color: var(--accent);
+  font-size: 12px;
+  padding: 0 4px;
+}
+.moduleEditor {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: 18px;
+  overflow: auto;
+}
+.moduleEditor strong,
+.moduleEditor code {
+  overflow-wrap: anywhere;
+}
+.moduleEditor code {
+  margin-bottom: 16px;
+  user-select: all;
+}
+.moduleEditor .jsonEditor {
+  min-height: 180px;
+}

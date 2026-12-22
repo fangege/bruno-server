@@ -8,6 +8,8 @@ import express from 'express';
 import mysql, { type RowDataPacket, type ResultSetHeader } from 'mysql2/promise';
 import { readFile } from 'node:fs/promises';
 import { z } from 'zod';
+import { saveModule } from './js-files.ts';
+import { moduleFiles, moduleVersions } from './variables.ts';
 import { layersFor, parentsFor, hasScripts } from './variables.ts';
 import { rows as variables, create, save, id, data, Problem, type Item } from './model.ts';
 import { execute, prepare } from './execute.ts';
@@ -173,7 +175,7 @@ app.post('/api/clone', async (req, res) => {
     );
     const source = list.find((n) => n.id === input.id);
     if (!source || source.version !== input.version) throw new BatchConflict('复制来源已更新，请刷新重试');
-    if (source.kind === 'environment') throw new Problem('请选择集合、文件夹或请求');
+    if (source.kind === 'js' || source.kind === 'environment') throw new Problem('请选择集合、文件夹或请求');
     if (list.some((n) => n.parent_id === input.parent_id && n.kind === source.kind && n.name === input.name))
       throw new Problem('目标目录存在同名节点');
     const originals = list.slice();
@@ -201,6 +203,7 @@ app.post('/api/clone', async (req, res) => {
 });
 app.post('/api/nodes', async (req, res) => {
   const v = create.parse(req.body);
+  if (v.kind === 'js') return res.status(201).json(await saveModule(pool, res.locals.workspaceId, v));
   checkParent(v, await nodes(res.locals.workspaceId));
   const [result] = await pool.execute<ResultSetHeader>(
     'INSERT INTO bruno_nodes (workspace_id,parent_id,kind,name,data) VALUES (?,?,?,?,?)',
@@ -221,6 +224,15 @@ app.put('/api/nodes/:id', async (req, res) => {
   const item = list.find((n) => n.id === nodeId);
   if (!item || item.version !== v.version)
     return res.status(409).json({ error: '请求已更新或删除，请刷新后重试' });
+  if (item.kind === 'js')
+    return res.json(
+      await saveModule(
+        pool,
+        res.locals.workspaceId,
+        { ...v, parent_id: v.parent_id === undefined ? item.parent_id : v.parent_id },
+        item,
+      ),
+    );
   if (v.parent_id !== undefined) {
     if (item.parent_id !== v.parent_id) {
       if (item.kind !== 'request') throw new Problem('仅支持移动请求');
@@ -264,6 +276,7 @@ app.post('/api/send', async (req, res) => {
       base.extend({
         data,
         expectedVersion: id.optional(),
+        expectedModules: z.array(z.object({ id, version: id, path: z.string() })).optional(),
         expectedParents: z.array(z.object({ id, version: id })).optional(),
         session: z.uuid().optional(),
         files: z
@@ -280,6 +293,13 @@ app.post('/api/send', async (req, res) => {
   if (!request) throw new Problem('找不到请求');
   const parents = parentsFor(list, request.parent_id);
   if (!('storedVersion' in v)) {
+    if (
+      v.expectedModules &&
+      JSON.stringify(v.expectedModules) !== JSON.stringify(moduleVersions(moduleFiles(list, parents[0].id)))
+    )
+      return res
+        .status(409)
+        .json({ error: '集合中的 JS 文件已变化，请检查后重新发送', parentConflict: true });
     const seen = v.expectedParents;
     if (
       seen

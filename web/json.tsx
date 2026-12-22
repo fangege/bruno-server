@@ -1,4 +1,4 @@
-import { useEffect, useRef, useContext } from 'react';
+import { createContext, useEffect, useRef, useContext } from 'react';
 import { basicSetup } from 'codemirror';
 import { EditorView, Decoration, MatchDecorator, ViewPlugin, keymap } from '@codemirror/view';
 import { EditorState, StateEffect, Prec } from '@codemirror/state';
@@ -32,7 +32,20 @@ const apis = {
   res: ['getBody', 'getStatus', 'getStatusText', 'getHeader', 'getHeaders', 'getResponseTime'],
   console: ['log', 'info', 'warn', 'error'],
 };
-function completeScript(pre: boolean, names: string[], ctx: CompletionContext) {
+export const ModulePaths = createContext<string[]>([]);
+function completeScript(pre: boolean, names: string[], ctx: CompletionContext, paths: string[]) {
+  const modulePath = ctx.matchBefore(/\brequire\(\s*["'][^"'\n]*/);
+  if (modulePath) {
+    const fragment = modulePath.text.split(/["']/).pop()!;
+    return {
+      from: modulePath.to - fragment.length,
+      options: paths.map((path) => ({
+        label: path,
+        type: 'text',
+        apply: JSON.stringify(path).slice(1, -1).replaceAll("'", "\\'"),
+      })),
+    };
+  }
   const variable = ctx.matchBefore(/bru\.(?:getVar|getEnvVar|getRequestVar|getGlobalEnvVar)\(["'][^"']*/);
   if (variable)
     return {
@@ -81,6 +94,8 @@ function completeScript(pre: boolean, names: string[], ctx: CompletionContext) {
       ...Object.keys(apis)
         .filter((label) => !pre || label !== 'res')
         .map((label) => ({ label, type: 'variable' })),
+      snippetCompletion('require("#{./common}")', { label: 'require', type: 'function' }),
+      snippetCompletion('module.exports = {#{} };', { label: 'module.exports', type: 'property' }),
       snippetCompletion('test("#{名称}", () => {\n\t#{}\n});', { label: 'test', type: 'function' }),
       snippetCompletion('expect(#{value}).to.equal(#{expected})', { label: 'expect', type: 'function' }),
     ],
@@ -128,6 +143,9 @@ export function JsonEditor({
   const syncing = useRef(false);
   const current = useRef(change);
   current.current = change;
+  const paths = useContext(ModulePaths);
+  const pathsRef = useRef(paths);
+  pathsRef.current = paths;
   const scopes = useContext(Layers);
   const layers = useRef(scopes);
   const display = useRef(variableDisplay(scopes));
@@ -168,7 +186,10 @@ export function JsonEditor({
                 interactionDelay: 0,
                 activateOnTypingDelay: 60,
                 override: script
-                  ? [(ctx) => completeScript(script === 'preRequest', display.current.names, ctx)]
+                  ? [
+                      (ctx) =>
+                        completeScript(script === 'preRequest', display.current.names, ctx, pathsRef.current),
+                    ]
                   : [
                       (ctx) => {
                         const prefix = ctx.matchBefore(/\{\{[^{}\n]*/);

@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS bruno_nodes (
  INDEX workspace_tree (workspace_id,parent_id),
  FOREIGN KEY (workspace_id) REFERENCES bruno_workspaces(id) ON DELETE CASCADE,
  parent_id INT UNSIGNED NULL,
- kind ENUM('collection','folder','request','environment') NOT NULL,
+ kind ENUM('collection','folder','request','environment','js') NOT NULL,
  name VARCHAR(255) NOT NULL,
  data JSON NOT NULL,
  version INT UNSIGNED NOT NULL DEFAULT 1,

@@ -1,6 +1,6 @@
 import { expect } from 'chai';
 // Runs inside QuickJS. Input and output cross the boundary as JSON strings only.
-const { request, response, variables, environment, globals, runtime, source } = JSON.parse(
+const { request, response, variables, environment, globals, runtime, source, files, directory } = JSON.parse(
   globalThis.inputJSON,
 );
 const values = new Map(Object.entries(runtime));
@@ -113,7 +113,37 @@ const log = (...args) => {
     );
 };
 const console = { log, warn: log, error: log, info: log };
-Object.assign(globalThis, { test, expect, bru, req, res, console });
+// This loader lives entirely inside the QuickJS guest. No host module resolver is exposed.
+const cache = new Map();
+function loader(base) {
+  return function requireLocal(path) {
+    if (typeof path !== 'string' || !/^(?:\.\.?\/|\/)/.test(path))
+      throw Error('只支持集合内的相对路径或根路径');
+    const parts = path.startsWith('/') ? [] : [...base];
+    for (const part of path.split('/')) {
+      if (!part || part === '.') continue;
+      if (part === '..') {
+        if (!parts.length) throw Error('不能访问集合外的模块');
+        parts.pop();
+      } else parts.push(part);
+    }
+    const key = '/' + parts.join('/') + (path.endsWith('.js') ? '' : '.js');
+    if (cache.has(key)) return cache.get(key).exports;
+    const found = files.filter((f) => f.path === key);
+    if (found.length !== 1) throw Error((found.length ? '模块路径重复：' : '未找到模块：') + key);
+    const mod = { exports: {} };
+    cache.set(key, mod);
+    try {
+      const execute = new Function('module', 'exports', 'require', found[0].body);
+      execute.call(mod.exports, mod, mod.exports, loader(parts.slice(0, -1)));
+      return mod.exports;
+    } catch (e) {
+      cache.delete(key);
+      throw Error(key + ' · ' + String(e));
+    }
+  };
+}
+Object.assign(globalThis, { test, expect, bru, req, res, console, require: loader(directory) });
 let error;
 try {
   sync((0, eval)(source));

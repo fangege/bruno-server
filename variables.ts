@@ -48,3 +48,26 @@ export function resolver(layers: Data['vars'][], onMissing?: (name: string) => s
   }
   return { names: [...vars.keys()], interpolate: (s: string) => expand(s, []) };
 }
+
+// Only the current collection participates in module resolution and trust checks.
+export function moduleFiles(items: Item[], collectionId: number) {
+  const children = new Map<number, Item[]>();
+  for (const n of items)
+    if (n.parent_id && (n.kind === 'folder' || n.kind === 'js')) {
+      const group = children.get(n.parent_id) ?? [];
+      group.push(n);
+      children.set(n.parent_id, group);
+    }
+  const files: { id: number; version: number; path: string; body: string }[] = [];
+  function walk(id: number, prefix: string) {
+    for (const n of children.get(id) ?? []) {
+      if (n.kind === 'folder') walk(n.id, prefix + n.name + '/');
+      else files.push({ id: n.id, version: n.version, path: prefix + n.name, body: n.data.body });
+    }
+  }
+  walk(collectionId, '/');
+  return files.sort((a, b) => a.id - b.id);
+}
+export function moduleVersions(files: ReturnType<typeof moduleFiles>) {
+  return files.map(({ id, version, path }) => ({ id, version, path }));
+}
