@@ -491,7 +491,6 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           >
             导入 cURL
           </button>
-          {data && <button onClick={() => showTool('导出 cURL')}>导出 cURL</button>}
           <button onClick={() => showTool('Cookies')}>Cookies</button>
           <button
             disabled={!globals.version}
@@ -698,7 +697,6 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
           <Tools
             kind={tool}
             close={() => showTool('')}
-            data={data}
             api={api}
             apply={(d) => {
               edit({ kind: 'request', parent_id: group!.id, copy: d });

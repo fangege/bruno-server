@@ -1,4 +1,4 @@
-import { copyText, newSession } from './browser.ts';
+import { newSession } from './browser.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { Data } from '../model.ts';
 import { IconX } from '@tabler/icons-react';
@@ -9,14 +9,12 @@ export function Tools({
   kind,
   close,
   api,
-  data,
   apply,
   imported,
 }: {
   kind: string;
   close: () => void;
   api: Api;
-  data?: Data;
   apply: (d: Data) => void;
   imported: () => Promise<void>;
 }) {
@@ -47,8 +45,6 @@ export function Tools({
   useEffect(() => {
     dialog.current!.showModal();
     if (kind === 'Cookies') cookies('list');
-    if (kind === '导出 cURL' && data)
-      run(async () => setText((await api<{ text: string }>('curl', 'POST', { data })).text));
   }, []);
   return (
     <dialog className="panel" ref={dialog} onCancel={close}>
@@ -156,15 +152,10 @@ export function Tools({
         </>
       ) : (
         <>
-          <p>
-            {kind === '导出 cURL'
-              ? '保留变量占位符，不含附件或会话 Cookie。请检查正文和 URL 中的敏感信息。'
-              : '仅解析命令，不会执行。将创建一个新的请求。'}
-          </p>
+          <p>仅解析命令，不会执行。将创建一个新的请求。</p>
           <textarea
             placeholder="curl https://example.org"
             value={text}
-            readOnly={kind === '导出 cURL'}
             onChange={(e) => setText(e.target.value)}
           />
           <div className="bar controls">
@@ -174,13 +165,12 @@ export function Tools({
               disabled={pending || !text}
               onClick={() =>
                 run(async () => {
-                  if (kind === '导出 cURL') await copyText(text);
-                  else apply(await api<Data>('curl', 'POST', { text }));
+                  apply(await api<Data>('curl', 'POST', { text }));
                   close();
                 })
               }
             >
-              {kind === '导出 cURL' ? '复制命令' : '下一步'}
+              下一步
             </button>
           </div>
         </>

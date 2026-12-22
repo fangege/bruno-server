@@ -93,9 +93,9 @@ async function globals(workspaceId: number) {
   };
 }
 app.post('/api/curl', async (req, res) => {
-  const { parseCurl, exportCurl } = await import('./curl.ts');
-  if (typeof req.body.text === 'string') res.json(parseCurl(req.body.text));
-  else res.json({ text: exportCurl(data.parse(req.body.data)) });
+  const { parseCurl } = await import('./curl.ts');
+  const { text } = z.object({ text: z.string() }).parse(req.body);
+  res.json(parseCurl(text));
 });
 app.post('/api/cookies', async (req, res) => {
   const input = cookieInput.parse(req.body);

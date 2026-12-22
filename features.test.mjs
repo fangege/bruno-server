@@ -3,7 +3,7 @@ import { empty } from './model.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseCollection } from './imports.ts';
-import { exportCurl, parseCurl } from './curl.ts';
+import { parseCurl } from './curl.ts';
 import { seal, unlock, mask, mergeSecrets } from './secrets.ts';
 import { randomBytes } from 'node:crypto';
 import { CookieJar } from 'tough-cookie';
@@ -45,7 +45,7 @@ test('Bruno folder, HTTP request, environment and exported JSON', () => {
 });
 test('curl roundtrip and reject shell operations', () => {
   const request = parseCurl("curl -X POST -H 'X-Demo: test' -d '{\"id\":1}' 'https://example.org'");
-  assert.equal(parseCurl(exportCurl(request)).body, request.body);
+  assert.equal(parseCurl(generate(request, [], 'Shell', 'curl', false).code).body, request.body);
   assert.throws(() => parseCurl('curl https://example.org | cat'));
   assert.throws(() => parseCurl('curl https://example.org -d @local'));
 });
