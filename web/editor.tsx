@@ -351,7 +351,17 @@ export function Editor({
   const [showCode, setShowCode] = useState(false);
   const [panel, pick] = useState('Params');
   const requestPane = useRef<HTMLElement>(null);
+  // Keep the second click of a double-click from landing on the new dialog.
+  const openTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(openTimer.current), []);
   function locateVariable(name: string) {
+    window.clearTimeout(openTimer.current);
+    const field = document.activeElement;
+    openTimer.current = window.setTimeout(() => {
+      if (field === document.activeElement) showVariable(name);
+    }, 180);
+  }
+  function showVariable(name: string) {
     const live = runtime.findIndex((r) => r.name === name);
     const index = value.vars.findLastIndex((r) => r.enabled && r.name.trim() === name);
     if (live < 0 && index < 0) return openVariable(name);

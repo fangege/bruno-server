@@ -136,7 +136,11 @@ export function Field({ value, onValue, secret, onEnter, ...props }: Props) {
             {...input}
             spellCheck={false}
             onScroll={syncScroll}
-            onDoubleClick={(event) => {
+            onClick={(event) => {
+              setPos(null);
+              const field = event.currentTarget;
+              if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+              if (event.detail === 1 && field.selectionStart !== field.selectionEnd) return;
               if (!openVariable || !mirror.current) return;
               for (const mark of mirror.current.querySelectorAll('mark')) {
                 const rect = mark.getBoundingClientRect();

@@ -31,7 +31,7 @@ import { type Example, empty, type Item, type Data, type HistoryEntry } from '..
 import { ModulePaths, JsonEditor } from './json.tsx';
 import { moduleFiles, moduleVersions, layersFor, parentsFor, hasScripts } from '../variables.ts';
 import { Tools, session } from './dialogs.tsx';
-import { Layers, focusVariable } from './variables.tsx';
+import { Layers } from './variables.tsx';
 import { Editor, GroupConfig, type Attachment, Pairs, type Result } from './editor.tsx';
 import '@fontsource/inter/latin-400.css';
 import '@fontsource/inter/latin-500.css';
@@ -145,6 +145,7 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   const [groupData, setGroupData] = useState<Data>(empty);
   const isGroup = modal?.kind === 'collection' || modal?.kind === 'folder';
   const [vars, setVars] = useState<Data['vars']>([]);
+  const quickVar = modal?.variableRow === undefined ? undefined : vars[modal.variableRow];
   const [loading, load] = useState(true);
   const [pending, setPending] = useState(false);
   const [notice, notify] = useState('');
@@ -401,11 +402,9 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
   useEffect(() => {
     if (modal) {
       dialog.current?.showModal();
-      if (modal.variableRow !== undefined && dialog.current && (modal.item || modal.kind === 'global')) {
-        focusVariable(dialog.current, modal.variableRow);
-        return;
-      }
-      dialog.current?.querySelector('input')?.focus();
+      const field = dialog.current?.querySelector('input');
+      field?.focus();
+      if (modal.variableRow !== undefined) field?.select();
       if (modal.clone || modal.renameOnly) dialog.current?.querySelector('input')?.select();
     }
   }, [modal]);
@@ -1226,7 +1225,57 @@ function Workspace({ workspaceId, activate }: { workspaceId: number; activate: (
               }}
             />
           )}
-          {modal && (
+          {modal && quickVar ? (
+            <dialog
+              ref={dialog}
+              className="quickVariable"
+              aria-labelledby="variable-name"
+              onCancel={(event) => pending ? event.preventDefault() : edit(null)}
+            >
+              <form onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}>
+                <div className="bar">
+                  <span className="muted">{labels[modal.kind]}{modal.item && ' · ' + modal.item.name}</span>
+                  <i />
+                  <button type="button" title="关闭" disabled={pending} onClick={() => edit(null)}>
+                    <IconX />
+                  </button>
+                </div>
+                <h3 id="variable-name">{'{{' + quickVar.name.trim() + '}}'}</h3>
+                {!modal.item && modal.kind === 'environment' && (
+                  <input className="box" required maxLength={255} placeholder="新环境名称"
+                    value={name} onChange={(e) => rename(e.target.value)} />
+                )}
+                {!quickVar.enabled && <p className="muted">此变量已停用。修改值不会启用它。</p>}
+                <input
+                  className="box"
+                  aria-label="变量值"
+                  data-var-value
+                  autoComplete="off"
+                  spellCheck={false}
+                  type={quickVar.secret ? 'password' : 'text'}
+                  placeholder={quickVar.stored ? '已加密 · 输入新值替换' : '变量值'}
+                  value={quickVar.value}
+                  disabled={pending}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    setVars((rows) => rows.map((r, i) =>
+                      i === modal.variableRow ? { ...r, value, stored: false } : r
+                    ));
+                  }}
+                />
+                <div className="bar controls">
+                  <i />
+                  <button type="button" disabled={pending} onClick={() => edit(null)}>取消</button>
+                  <button className="primary" disabled={pending || quickVar.stored || (modal.kind !== 'global' && !name.trim())}>
+                    保存
+                  </button>
+                </div>
+              </form>
+            </dialog>
+          ) : modal && (
             <dialog
               className={isGroup ? 'groupSettings' : undefined}
               ref={dialog}

@@ -257,7 +257,9 @@ export function JsonEditor({
       <div
         className="cmHost"
         ref={host}
-        onDoubleClick={(event) => {
+        onClick={(event) => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (event.detail === 1 && !editor.current?.state.selection.main.empty) return;
           if (!openVariable || readonly || script || !(event.target instanceof Element)) return;
           const name = event.target.closest<HTMLElement>('.cm-variableToken')?.dataset.variable;
           if (name) openVariable(name);

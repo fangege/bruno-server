@@ -471,6 +471,24 @@ dialog {
   padding: 22px;
   box-shadow: 0 10px 60px #0004;
 }
+dialog.quickVariable {
+  width: min(400px, 92vw);
+  padding: 16px 20px 20px;
+}
+.quickVariable .muted {
+  overflow-wrap: anywhere;
+}
+.quickVariable h3 {
+  margin: 6px 0 14px;
+  color: var(--green);
+  overflow-wrap: anywhere;
+}
+.quickVariable .box + .box {
+  margin-top: 10px;
+}
+.quickVariable .controls {
+  margin-top: 16px;
+}
 dialog::backdrop {
   background: #0007;
 }
