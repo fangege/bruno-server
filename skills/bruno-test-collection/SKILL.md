@@ -5,6 +5,8 @@ description: 通过 Bruno Web MCP，把项目路由、OpenAPI、接口文档、c
 
 # 创建 Bruno 测试集合
 
+数据格式、脚本 API、变量优先级与测试报告见项目内的 `docs/AGENT_GUIDE.md` 或 [在线使用手册](https://github.com/fangege/bruno-server/blob/main/docs/AGENT_GUIDE.md)。可导入样例位于 `docs/examples/workspace.json`。
+
 目标是让用户在 Bruno Web 打开集合、选择环境后即可调试。按用户指定的范围操作。仅要求创建集合时不发送请求，也不额外创建示例接口。用户仅要求设计或预览时只输出计划。
 
 ## 识别目标与权限

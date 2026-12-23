@@ -1,0 +1,134 @@
+{
+  "format": "bruno-workspace-v1",
+  "workspaceId": 1,
+  "globals": {
+    "version": 1,
+    "vars": [
+      {
+        "name": "client",
+        "value": "bruno-demo",
+        "enabled": true
+      }
+    ]
+  },
+  "offset": 0,
+  "nextOffset": null,
+  "items": [
+    {
+      "ref": "root",
+      "kind": "collection",
+      "name": "商品报价演示",
+      "data": {
+        "preRequest": "req.setHeader('X-Demo-Client', bru.getGlobalEnvVar('client'));"
+      }
+    },
+    {
+      "parentRef": "root",
+      "kind": "environment",
+      "name": "Local",
+      "data": {
+        "vars": [
+          {
+            "name": "baseUrl",
+            "value": "http://127.0.0.1:3219",
+            "enabled": true
+          }
+        ]
+      }
+    },
+    {
+      "parentRef": "root",
+      "kind": "js",
+      "name": "checks.js",
+      "data": {
+        "mode": "text",
+        "body": "exports.check = (status, code) => {\n  expect(res.getStatus()).to.equal(status);\n  expect(res.getBody().code).to.equal(code);\n};"
+      }
+    },
+    {
+      "ref": "flow",
+      "parentRef": "root",
+      "kind": "folder",
+      "name": "报价流程",
+      "data": {
+        "vars": [
+          {
+            "name": "sku",
+            "value": "book",
+            "enabled": true
+          }
+        ]
+      }
+    },
+    {
+      "parentRef": "flow",
+      "kind": "request",
+      "name": "01 查询商品",
+      "data": {
+        "method": "GET",
+        "auth": "none",
+        "url": "{{baseUrl}}/products",
+        "params": [
+          {
+            "name": "sku",
+            "value": "{{sku}}",
+            "enabled": true
+          }
+        ],
+        "postResponse": "bru.deleteVar('productId');\nif (res.getStatus() === 200 && res.getBody().id) bru.setVar('productId', res.getBody().id);",
+        "tests": "test('查询商品', () => {\n  require('/checks').check(200, 'OK');\n  expect(bru.getVar('productId')).to.equal('p-101');\n});"
+      }
+    },
+    {
+      "parentRef": "flow",
+      "kind": "request",
+      "name": "02 计算报价",
+      "data": {
+        "method": "POST",
+        "auth": "none",
+        "url": "{{baseUrl}}/quote",
+        "mode": "json",
+        "headers": [
+          {
+            "name": "Content-Type",
+            "value": "application/json",
+            "enabled": true
+          }
+        ],
+        "body": "{\"productId\":\"{{productId}}\",\"quantity\":2}",
+        "preRequest": "if (!bru.getVar('productId')) throw Error('请先运行查询商品');",
+        "tests": "test('报价响应含业务码', () => expect(res.getBody().code).to.be.a('string'));",
+        "examples": [
+          {
+            "id": "cf6b1bb4-144c-4e43-8fd3-6133f441b709",
+            "name": "两件商品",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "application/json",
+                "enabled": true
+              }
+            ],
+            "body": "{\"productId\":\"{{productId}}\",\"quantity\":2}",
+            "mode": "json",
+            "tests": "test('总价为 24', () => {\n  require('/checks').check(200, 'OK');\n  expect(res.getBody().amount).to.equal(24);\n});"
+          },
+          {
+            "id": "bd4bbd56-6cee-4772-a49d-62cba188c58b",
+            "name": "数量为零",
+            "headers": [
+              {
+                "name": "Content-Type",
+                "value": "application/json",
+                "enabled": true
+              }
+            ],
+            "body": "{\"productId\":\"{{productId}}\",\"quantity\":0}",
+            "mode": "json",
+            "tests": "test('拒绝零数量', () => require('/checks').check(422, 'INVALID_QUANTITY'));"
+          }
+        ]
+      }
+    }
+  ]
+}

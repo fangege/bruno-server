@@ -1,5 +1,7 @@
 # 外部 Agent 操作 Bruno Web
 
+已经接入 MCP 的 Agent 可直接阅读 [使用手册](docs/AGENT_GUIDE.md)，按 [示例流程](docs/AGENT_GUIDE.md#跑通一套示例) 练习导入、接口串联与测试断言。本文侧重部署、授权及工具配置。
+
 ## 远程接入（Streamable HTTP）
 
 在部署节点运行一个 Bruno Web 进程即可提供 /mcp。外部 Agent 只需支持 Streamable HTTP，无需安装 Node.js、复制项目或配置数据库。所有客户端使用同一套集合。当前为无状态模式，不提供旧版 /sse 端点。直接用浏览器 GET 打开 /mcp 会返回 405，这是预期行为。
