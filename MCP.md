@@ -113,6 +113,8 @@ codex mcp add bruno-remote --url http://bruno.example.internal:3100/mcp
 
 ## 工作区导出与新建导入
 
+需要用 Bruno CLI 时，导出参数加 `"format":"opencollection"`。使用 [本地测试与新建回导指南](docs/AGENT_GUIDE.md#用-bruno-cli-在本地测试) 中的 `bruno-files.mjs` 下载文件和预览导入。与下面的 JSON 模式共用工具和权限。
+
 适用于 AI 把原工作区导出为 JSON，按需求修改副本，再导入为独立的新工作区。导入只接受未占用的新名称，不更新、覆盖或合并已有工作区。设置 BRUNO_MCP_SNAPSHOT=1 开启导出，导入还需 BRUNO_MCP_WRITE=1。BRUNO_MCP_DEBUG=1 同时开启两者。仅向可信 Agent 开放，快照不要自动提交到公开仓库。
 
 1. 用 bruno_list_workspaces 确认源工作区。调用 bruno_export_workspace，传 `{"workspaceId":5}`。保存返回的 JSON。若使用 limit 和 offset 分页，按 nextOffset 翻页至 null，按顺序合并所有 items，最终 offset 设为 0，nextOffset 设为 null。分页期间避免其他人改动源工作区。

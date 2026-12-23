@@ -1,6 +1,6 @@
 # Bruno Web Agent 使用手册
 
-适用于本仓库的 Web 服务与 MCP。Agent 可以只拿到这份手册和一个已配置的 MCP 连接。数据保存在服务端 MySQL，工作区快照是项目自己的 JSON 格式。桌面版的 .bru 文件、Postman Collection 和快照使用不同的导入入口。
+适用于本仓库的 Web 服务与 MCP。Agent 可以只拿到这份手册和一个已配置的 MCP 连接。数据保存在服务端 MySQL，默认使用项目 JSON 快照，也可导出 Bruno 原生 OpenCollection YAML 供 CLI 测试。桌面版的 .bru 文件、Postman Collection 和快照使用不同的导入入口。
 
 **推荐流程**　确定源工作区 → 导出完整快照 → 编辑副本 → 预览 → 导入新工作区 → 取得新 ID → 按授权运行 → 回读报告。导入永远创建新工作区。需要直接修改已有用例时，先确认用户确实希望改动原工作区。
 
@@ -61,6 +61,38 @@ node docs/examples/mock.mjs
 | 3 | POST /quote，Example“数量为零” | HTTP 422、业务码 INVALID_QUANTITY |
 
 预期 `total=3, passed=3, failed=0, skipped=0`，每步分别有 1、2、2 个 test。不要拆成三次独立 MCP 调用，后两步需要同一轮的 productId。Web 手工验证时，刷新集合树，切换到新工作区和 Local，在同一标签页先发第一个请求，再选择第二个请求的各个 Example 填充并发送。Web 目录运行器只跑基础请求。
+
+## 用 Bruno CLI 在本地测试
+
+需要原生文件时，调用 `bruno_export_workspace({"workspaceId":5,"format":"opencollection"})`。响应为 `{format:"bruno-opencollection-v1",workspaceId:5,files:[{path,content}]}`，每个 path 是工作区根目录下的相对路径，content 是 UTF-8 文本。仅支持整包，不能分页。服务端不操作 Agent 文件系统。原有 JSON 工作流见下节。
+
+### 从下载到新建副本
+
+在 Agent 机器上进入本仓库，使用 Node.js 24 和 `npm ci` 安装依赖，确保 `bru --version` 可用。下面使用已验证的 `@usebruno/cli@4.0.0`，假设工作区 5 包含本手册的示例，并且本机已启动 `node docs/examples/mock.mjs`。将 MCP 地址、ID、集合和环境换成实际值。若服务启用鉴权，通过环境注入 BRUNO_MCP_TOKEN。
+
+```bash
+export BRUNO_MCP_URL=http://127.0.0.1:3000/mcp
+node bruno-files.mjs export 5 ../quote-copy
+# 检查脚本、目标主机和环境，修改导出目录中的 YAML 或 JS
+(cd "../quote-copy/商品报价演示" && bru run -r --env Local --global-env Global)
+# CLI 退出码为 0 且请求数和测试数符合预期后再回导
+node bruno-files.mjs import ../quote-copy "报价回归 V2"
+# 核对 counts 和 redacted，确认要创建新工作区后执行
+node bruno-files.mjs import ../quote-copy "报价回归 V2" --apply
+```
+
+PowerShell 设置地址用 `$env:BRUNO_MCP_URL = 'http://127.0.0.1:3000/mcp'`。运行 CLI 前用 `Push-Location '../quote-copy/商品报价演示'`，运行后用 `Pop-Location` 回仓库。示例应有 **3 个请求、5 个测试**，包括预期的 422。可将“两件商品”文件里的 quantity 改为 3，断言和测试名的 24 同时改为 36，再执行。每个集合单独运行，`-r` 包含子目录。无集合环境时省略 `--env Local`。执行地点是 Agent 所在机器，需确认网络可达和发送授权。保留默认安全沙箱。
+
+导出目录必须是新目录。回导会读取目录中的 .yml 和 .js，拒绝符号链接。将报告、私有配置和无关文件放在目录外。不要把目录提交到 Git。敏感变量不会携带原值，URL、正文、脚本仍可能有业务信息。通过本地环境安全提供测试凭据，导入后在新工作区重新配置。服务端使用现有快照权限及请求大小限制，文件包过大时使用分页 JSON 进行编辑。
+
+只接入 MCP 时，也可将安全校验后的 files 写到空目录，修改后重新收集完整文件列表，调用 `bruno_import_workspace`，传入 `{newWorkspaceName, snapshot:{format:"bruno-opencollection-v1",workspaceId,files}, dryRun:true}`。正式创建用相同文件包和 `dryRun:false`。使用返回的新 workspaceId 重新查询节点和环境 ID。重名会拒绝，原工作区保持不变。
+
+### 文件编辑规则
+
+- 根目录保留 `workspace.yml`、`environments/Global.yml`。集合根保留 `opencollection.yml`，环境放在集合的 `environments/*.yml`，每个子目录有 `folder.yml`。脚本可编辑 `request.scripts` 或请求的 `runtime.scripts`。保留所有 `x-web` 元数据。忽略的分支保存在 workspace.yml，不参与 CLI 执行。
+- HTTP 请求在 `.yml` 中配置 `info.name`、`info.seq`、`http.method`、`http.url`、`http.headers`、`http.body`。已启用的 Params 展开在 URL 中，直接修改完整 URL，改动后以 URL 为准。支持 JSON、文本、URL 编码表单和文本 multipart。添加独立请求时使用新文件，省略 x-web。仅支持本项目生成的 OpenCollection 1.0.0 子集，第三方扩展、二进制附件和旧版 .bru 目录不在此流程内。
+- 有 Example 的请求按每个 Example 一个可运行文件导出，保留名称中的“请求名 · ”前缀和 `// --- bruno-web:example ---` 分隔行。上方是请求公共测试，下方是 Example 独立测试。可分别改 Headers、Body 和独立测试。同一组的 URL、方法、公共脚本等同步修改，冲突会拒绝导入。基础请求的 Headers 和 Body 保存在 x-web.base。
+- 集合内 JS 文件使用 CommonJS。导出会转换请求脚本中静态的本地 require 路径以适配 CLI。动态路径、嵌套模块和不同沙箱 API 需实测。CLI 运行报告不会自动写入 Web，若需服务端报告，经授权后在新副本用 `bruno_run_collection` 复测。
 
 ## 导出与新建导入
 

@@ -473,10 +473,11 @@ export function createBrunoMcp(port: number) {
       'bruno_export_workspace',
       {
         description:
-          '导出工作区 JSON，含脚本、URL、正文和示例，可能含敏感业务内容。支持 offset、limit 分页。导入只能新建工作区，脱敏字段不会复制。',
+          '导出工作区，format=opencollection 返回原生 YAML 和 JS 文件包供 bru run -r 使用，默认 JSON，含脚本、URL、正文和示例，可能含敏感业务内容。仅 JSON 支持 offset、limit 分页。导入只能新建工作区，脱敏字段不会复制。',
         annotations: read,
         inputSchema: {
           workspaceId: id,
+          format: z.enum(['json', 'opencollection']).optional(),
           offset: z.number().int().nonnegative().optional(),
           limit: id.optional(),
         },
@@ -489,7 +490,7 @@ export function createBrunoMcp(port: number) {
         'bruno_import_workspace',
         {
           description:
-            '仅创建全新的工作区。必须指定未使用的 newWorkspaceName 和完整 snapshot，保留原节点 ID 以重建层级。默认 dryRun 预览，false 才创建。脱敏值不会复制，不覆盖任何已有工作区。',
+            '仅创建全新的工作区。必须指定未使用的 newWorkspaceName 和完整 snapshot，支持 bruno-workspace-v1 和 bruno-opencollection-v1 文件包。默认 dryRun 预览，false 才创建。脱敏值不会复制，不覆盖任何已有工作区。',
           annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
           inputSchema: {
             newWorkspaceName: z.string().trim().min(1).max(100),

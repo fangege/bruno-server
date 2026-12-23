@@ -7,7 +7,7 @@
     "start": "node build.mjs && node --env-file-if-exists=.env.local server.ts",
     "check": "tsc",
     "mcp": "node mcp.ts",
-    "test": "node --test database.test.mjs variables.test.mjs features.test.mjs access.test.mjs mcp-http.test.mjs && node build.mjs && node smoke.mjs"
+    "test": "node --test opencollection.test.mjs database.test.mjs variables.test.mjs features.test.mjs access.test.mjs mcp-http.test.mjs && node build.mjs && node smoke.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -19,6 +19,7 @@
     "@codemirror/view": "^6.44.3",
     "@fontsource/inter": "^5.3.2",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "@lezer/javascript": "^1.5.8",
     "@modelcontextprotocol/sdk": "^1.32.3",
     "@noble/ciphers": "^2.5.0",
     "@tabler/icons-react": "^3.61.0",
@@ -47,6 +48,7 @@
     "styled-components": "^6.7.0",
     "tough-cookie": "^6.1.1",
     "typescript": "^7.1.2",
+    "yaml": "^2.8.3",
     "zod": "^4.6.7"
   },
   "type": "module"

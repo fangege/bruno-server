@@ -1,6 +1,6 @@
 # Bruno Web
 
-**给 AI Agent**　从 [Bruno Web Agent 使用手册](docs/AGENT_GUIDE.md) 开始。包含工作区 JSON、变量优先级、脚本 API、用例执行与报告解读，配有 [可导入示例](docs/examples/workspace.json) 和 [本机模拟服务](docs/examples/mock.mjs)。
+**给 AI Agent**　从 [Bruno Web Agent 使用手册](docs/AGENT_GUIDE.md) 开始。支持 [MCP 导出原生 YAML、Bruno CLI 本地测试和新建回导](docs/AGENT_GUIDE.md#用-bruno-cli-在本地测试)。包含工作区 JSON、变量优先级、脚本 API、用例执行与报告解读，配有 [可导入示例](docs/examples/workspace.json) 和 [本机模拟服务](docs/examples/mock.mjs)。
 
 独立运行的 Node.js 24 + TypeScript + React 应用。使用 Express 和 mysql2。构建、运行和测试均不需要原版 Bruno 仓库或 Electron。来自 Bruno 的主题、请求方法组件及图标已随项目放在 [web/vendor/bruno](./web/vendor/bruno)，保留了 [MIT 许可](./web/vendor/bruno/license.md)。
 

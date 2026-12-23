@@ -1,5 +1,6 @@
 import type { Pool, RowDataPacket, ResultSetHeader } from 'mysql2/promise';
 import { z } from 'zod';
+import { decodeSnapshot, toOpenCollection } from './opencollection.ts';
 import { checkParent } from './batch.ts';
 import { create, data, empty, id, Problem, rows, type Item, type Data } from './model.ts';
 import { moduleName } from './js-files.ts';
@@ -117,6 +118,7 @@ export async function workspaceSnapshot(pool: Pool, ws: number, input: unknown) 
       z
         .object({
           action: z.literal('export'),
+          format: z.enum(['json', 'opencollection']).optional(),
           offset: z.number().int().nonnegative().default(0),
           limit: id.optional(),
         })
@@ -126,7 +128,7 @@ export async function workspaceSnapshot(pool: Pool, ws: number, input: unknown) 
           action: z.literal('import'),
           newWorkspaceName: z.string().trim().min(1).max(100),
           dryRun: z.boolean().default(true),
-          snapshot: schema,
+          snapshot: z.preprocess(decodeSnapshot, schema),
         })
         .strict(),
     ])
@@ -140,6 +142,8 @@ export async function workspaceSnapshot(pool: Pool, ws: number, input: unknown) 
       ]);
       if (!g) throw new Problem('工作区不存在');
       const { offset, limit } = options;
+      if (options.format === 'opencollection' && (offset || limit))
+        throw new Problem('原生格式仅支持完整导出');
       const [records] = await conn.query<RowDataPacket[]>(
         'SELECT id,version,parent_id,name,kind,data FROM bruno_nodes LEFT JOIN bruno_order ON node_id=id WHERE workspace_id=? ORDER BY position_index IS NULL,position_index,id LIMIT ? OFFSET ?',
         [ws, limit ? limit + 1 : 4294967295, offset],
@@ -151,6 +155,8 @@ export async function workspaceSnapshot(pool: Pool, ws: number, input: unknown) 
         data: transform(data.parse(decode(r.data)), protect, (s) => (literal(s) ? hidden : s)),
       }));
       await conn.commit();
+      if (options.format === 'opencollection')
+        return toOpenCollection(ws, protect(rows.parse(decode(g.vars))), items as Item[]);
       return {
         format: 'bruno-workspace-v1',
         workspaceId: ws,
