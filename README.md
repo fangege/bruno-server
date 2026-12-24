@@ -159,7 +159,7 @@ test("耗时小于两秒", () => expect(res.getResponseTime()).to.be.below(2000)
 - Body 选择 Multipart Form，选择文件后可以修改字段名。单次最多 20 个文件、合计 10 MB。文件只在浏览器的请求标签页内临时保留，关闭标签或刷新后需重新选择。不会将文件保存到集合或通过 MCP 执行。
 - 拖动同一层级的集合、文件夹和请求可以排序，搜索时禁用拖拽。跨层级移动请求请用“编辑 → 保存位置”。
 - Cookies 面板可查看名称与作用域、添加、更新、移除及清空 Cookie。按工作区与浏览器会话隔离，重启后保留。显式 Cookie 请求头优先，MCP 不使用页面会话。
-- 地址栏保存按钮左侧的 `</>` 打开 Generate Code，读取当前草稿，使用与 Bruno 相同版本的 HTTPSnippet 客户端清单，支持 20 个语言或协议选项和 39 种客户端组合，包括 Go、Java、Node.js、C#、Python、Shell、Rust、PHP 和 HTTP/1.1。取消 Interpolate Variables 保留模板。敏感变量和常见认证字段会隐藏，分享前仍需核对自填内容。生成过程不会发送请求。Shell 命令采用 POSIX 引号，附件需手动补充。GET / HEAD 的请求体在 curl 中保留，Web 发送和 fetch 会忽略。
+- 地址栏保存按钮左侧的 `</>` 打开 Generate Code，读取当前草稿，使用与 Bruno 相同版本的 HTTPSnippet 客户端清单，支持 20 个语言或协议选项和 39 种客户端组合，包括 Go、Java、Node.js、C#、Python、Shell、Rust、PHP 和 HTTP/1.1。取消 Interpolate Variables 保留模板，包括 Cookie 中的 sid={{id}}。当前请求没有变量时此选项停用。Cookie 等凭据默认隐藏，勾选“显示明文凭据”后，预览和复制均包含草稿中的明文凭据，关闭弹窗后重置。加密变量、运行时变量和自动附加的会话 Cookie 不会导出明文。生成过程不会发送请求。Shell 命令采用 POSIX 引号，附件需手动补充。GET / HEAD 的请求体在 curl 中保留，Web 发送和 fetch 会忽略。
 - 顶部“导入 cURL”接受常用 POSIX 格式的单条命令，支持 -X、-H、-d、-u、-F 文本字段等。不会调用 shell 或读取本地文件。需要复制命令时，点击地址栏 `</>`，默认打开 Shell → curl。
 - “导入集合”支持 Postman v2 JSON、Bruno 导出 JSON 和包含 .bru 文件的目录。使用 npm 包 @usebruno/lang 解析，无需原版工程。每次作为新集合导入，支持常见 HTTP 请求、子目录、变量和 Bruno 环境文件。脚本、测试、附件和高级认证不会完整迁移，请核对后再发送。最多 1000 个文件、10 MB、2000 条记录。
 

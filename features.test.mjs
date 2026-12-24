@@ -105,6 +105,33 @@ test('code generation includes GET body, recursive variables, shell escaping and
   );
 });
 
+test('interpolation and plaintext credential display are independent', () => {
+  const row = (name, value) => ({ name, value, enabled: true });
+  const request = {
+    ...empty,
+    url: 'https://example.org/test',
+    headers: [
+      row('Cookie', 'sid={{sid}}; lang=en; key={{private}}'),
+      row('Authorization', 'Bearer {{sid}}'),
+    ],
+    vars: [row('sid', 'demo-id'), { ...row('private', 'never-export'), secret: true }],
+  };
+  const preview = (expand, reveal) => generate(request, [], 'Shell', 'curl', expand, false, reveal);
+  assert.equal(preview(true, false).hasTemplates, true);
+  assert.doesNotMatch(preview(true, false).code, /demo-id|lang=en|never-export/);
+  assert.match(preview(false, false).code, /sid={{sid}}; lang=<redacted>; key={{private}}/);
+  assert.match(preview(false, false).code, /Bearer {{sid}}/);
+  assert.match(preview(false, true).code, /sid={{sid}}; lang=en; key={{private}}/);
+  assert.match(preview(true, true).code, /sid=demo-id; lang=en; key=<redacted>/);
+  assert.doesNotMatch(preview(true, true).code, /never-export/);
+  const literal = { ...request, headers: [row('Cookie', 'sid=demo')] };
+  const result = generate(literal, [], 'Shell', 'curl', true);
+  assert.equal(result.hasTemplates, false);
+  assert.equal(result.hasCredentials, true);
+  assert.doesNotMatch(result.code, /sid=demo/);
+  assert.match(generate(literal, [], 'Shell', 'curl', true, false, true).code, /sid=demo/);
+});
+
 test('all original snippet targets retain templates, headers and body formats', () => {
   assert.equal(Object.keys(formats).length, 20);
   assert.equal(Object.values(formats).flat().length, 39);

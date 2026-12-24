@@ -63,6 +63,7 @@ export function CodeDialog({
   const [language, choose] = useState('Shell');
   const [format, select] = useState('curl');
   const [expand, toggle] = useState(true);
+  const [showCredentials, reveal] = useState(false);
   const [message, notify] = useState('');
   useEffect(() => {
     ref.current?.showModal();
@@ -75,14 +76,21 @@ export function CodeDialog({
   }, [message]);
   const result = useMemo(() => {
     try {
-      const { code, notes } = generate(value, layers, language, format, expand, attachments);
+      const generated = generate(value, layers, language, format, expand, attachments, showCredentials);
+      const { code } = generated;
       const html =
         code.length <= 100000 ? hljs.highlight(code, { language: targetId(language) }).value : null;
-      return { code, notes, html };
+      return { ...generated, html };
     } catch (e) {
-      return { code: '', notes: [(e as Error).message], html: null };
+      return {
+        code: '',
+        notes: [(e as Error).message],
+        html: null,
+        hasTemplates: true,
+        hasCredentials: showCredentials,
+      };
     }
-  }, [value, layers, format, expand, attachments, language]);
+  }, [value, layers, format, expand, attachments, language, showCredentials]);
   return (
     <dialog className="codeDialog" aria-labelledby="codeTitle" ref={ref} onCancel={close}>
       <div className="bar codeHeading">
@@ -121,9 +129,24 @@ export function CodeDialog({
           </button>
         ))}
         <i />
+        {(result.hasCredentials || showCredentials) && (
+          <label title="仅显示当前草稿中的明文凭据，复制代码也会包含这些值">
+            <input
+              type="checkbox"
+              checked={showCredentials}
+              onChange={(e) => {
+                reveal(e.target.checked);
+                notify('');
+              }}
+            />
+            显示明文凭据
+          </label>
+        )}
+        {!result.hasTemplates && <span className="muted">当前请求未引用变量</span>}
         <label>
           <input
             type="checkbox"
+            disabled={!result.hasTemplates}
             checked={expand}
             onChange={(e) => {
               toggle(e.target.checked);
@@ -173,7 +196,12 @@ export function CodeDialog({
       </div>
       <div className="codeNotes">
         {result.code && result.notes.map((n) => <span key={n}>{n}</span>)}
-        <span>复制前请检查 URL、请求头和正文中的私密信息。不会包含会话 Cookie。</span>
+        <span>
+          {showCredentials
+            ? '已允许显示明文凭据，复制前请检查敏感信息。'
+            : '复制前请检查 URL、请求头和正文中的私密信息。'}
+          不会包含会话 Cookie。
+        </span>
       </div>
     </dialog>
   );

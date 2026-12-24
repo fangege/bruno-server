@@ -482,7 +482,7 @@ export function Editor({
       </div>
       {showCode && (
         <CodeDialog
-          value={value}
+          value={{ ...value, vars: [...value.vars, ...runtime] }}
           layers={layers}
           attachments={!!files.length}
           close={() => setShowCode(false)}

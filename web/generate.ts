@@ -19,11 +19,15 @@ export function generate(
   format: string,
   expand: boolean,
   attachments = false,
+  showCredentials = false,
 ) {
+  let hasTemplates = false;
+  let hasCredentials = false;
+  const containsVariable = /{{[^{}]+}}/;
   const notes = new Set<string>();
   const warn = (msg: string) => notes.add(msg);
   const redact = () => {
-    warn('凭据已隐藏，请在本地补全。');
+    warn('部分凭据已隐藏。加密变量和运行时变量不能导出明文。');
     return '<redacted>';
   };
   const variables = resolver(
@@ -36,21 +40,44 @@ export function generate(
     },
   );
   const text = (s: string) => {
+    if (containsVariable.test(s)) hasTemplates = true;
     if (!expand) return s;
     const result = variables.interpolate(s);
     if (result.includes('<redacted>')) redact();
     return result;
   };
-  const credential = (s: string) => (!expand && template.test(s) ? s : redact());
+  // A credential can contain both literal secrets and template references.
+  // Keep only placeholders and known syntax unless the user opts into plaintext.
+  function credential(s: string, cookie = false, resolved = false): string {
+    hasCredentials = true;
+    if (containsVariable.test(s)) hasTemplates = true;
+    if (showCredentials) return resolved ? s : text(s);
+    if (expand || !containsVariable.test(s)) return redact();
+    const mask = (part: string) => {
+      const prefix = (cookie ? /^\s*[\w.-]+=\s*/ : /^(?:Bearer|Basic)\s+/i).exec(part)?.[0] ?? '';
+      return (
+        prefix +
+        part
+          .slice(prefix.length)
+          .split(/({{[^{}]+}})/)
+          .map((v) => (!v || template.test(v) ? v : redact()))
+          .join('')
+      );
+    };
+    return cookie ? s.split(/;\s*/).map(mask).join('; ') : mask(s);
+  }
   const pairs = (rows: Data['vars'], protect = false) =>
     rows
       .filter((r) => r.enabled && r.name)
       .map((r) => {
         const name = text(r.name).trim();
-        return [name, protect && sensitive.test(name) ? credential(r.value) : text(r.value)] as [
-          string,
-          string,
-        ];
+        const value =
+          r.secret || r.stored
+            ? redact()
+            : protect && sensitive.test(name)
+              ? credential(r.value, name.toLowerCase() === 'cookie')
+              : text(r.value);
+        return [name, value] as [string, string];
       });
   let url = text(d.url).trim();
   if (!url) throw Error('请先填写请求地址');
@@ -73,7 +100,9 @@ export function generate(
             try {
               name = decodeURIComponent(name);
             } catch {}
-            return sensitive.test(name) ? part.slice(0, i + 1) + credential(part.slice(i + 1)) : part;
+            return sensitive.test(name)
+              ? part.slice(0, i + 1) + credential(part.slice(i + 1), false, true)
+              : part;
           });
   url = split < 0 ? base : base.slice(0, split);
   const query = pairs(d.params, true);
@@ -206,5 +235,5 @@ export function generate(
       (axios ? 'response.data' : 'await response.text()') +
       ');';
   }
-  return { code, notes: [...notes] };
+  return { code, notes: [...notes], hasTemplates, hasCredentials };
 }
